@@ -1141,6 +1141,15 @@ func (a *app) stage(c *ui.Context, p *page) {
 		if s.vp != nil && !a.paused {
 			c.After(500 * time.Millisecond) // the time moves on
 		}
+		// 网页全屏 draws no top bar, and the picture takes the pointer for
+		// play and pause: a strip along the top edge moves the window, left
+		// clear of the window's own buttons. It sits under the rail and the
+		// caption, whose controls keep the pointer where they are.
+		if a.theater && !a.fullScreen() {
+			left, right := a.windowButtonsInset(c, 0)
+			ui.Box(c.Key("theater-drag")).Absolute().Top(0).Left(left).Right(right).
+				Height(theaterDragH).DragWindow()
+		}
 		overlayHovered := false
 		if !a.clear { // 清屏: the video alone, the bar left to bring the rest back
 			if a.caption(c, p, s, alpha, wantControls) {
@@ -1599,13 +1608,20 @@ func (a *app) redraw() {
 	}
 }
 
-// The window's least size: what the dock, bars and rails need, or in 网页全屏,
-// the video alone, what its bar needs, so that a vertical drama can take a
-// window as narrow as itself (#12).
+// The window's least size: the dock, bars and rails at regular size, a
+// compact video window, or in 网页全屏, the video and its bar.
 const (
 	minWinW, minWinH         = 960, 620
+	compactWinW, compactWinH = 320, 180
 	theaterMinW, theaterMinH = 400, 200 // a side panel, 360, floats in it
 )
+
+func (a *app) regularMinimum() (int, int) {
+	if a.compactWindow {
+		return compactWinW, compactWinH
+	}
+	return minWinW, minWinH
+}
 
 // theaterSide is a panel w wide in 网页全屏, the comments or the episodes: beside
 // the video where the window leaves it theaterVideoW, else over it at the
@@ -1630,21 +1646,35 @@ func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) {
 // theaterVideoW is the least the video keeps beside a panel in 网页全屏.
 const theaterVideoW = 320
 
+// theaterDragH is how far down the stage's top edge moves the window in
+// 网页全屏, as a player's own strip does in the other modes.
+const theaterDragH = 44
+
 // syncMinSize gives the window the least size of what it shows. Back from
 // 网页全屏 smaller than the view needs, it takes back the size it had.
 func (a *app) syncMinSize() {
-	if a.win == nil || a.theater == a.theaterMin {
+	if a.win == nil {
 		return
 	}
-	a.theaterMin = a.theater
+	w, h := a.regularMinimum()
 	if a.theater {
-		a.preTheater[0], a.preTheater[1] = a.win.Size()
-		a.win.SetMinimumSize(theaterMinW, theaterMinH)
+		w, h = theaterMinW, theaterMinH
+	}
+	if a.theaterMin == a.theater && a.minSize == [2]int{w, h} {
 		return
 	}
-	a.win.SetMinimumSize(minWinW, minWinH)
-	if w, h := a.win.Size(); w < minWinW || h < minWinH {
-		a.win.SetSize(max(a.preTheater[0], minWinW), max(a.preTheater[1], minWinH))
+	// The size the window had before 网页全屏, to come back to.
+	if a.theater && !a.theaterMin {
+		a.preTheater[0], a.preTheater[1] = a.win.Size()
+	}
+	a.theaterMin, a.minSize = a.theater, [2]int{w, h}
+	a.win.SetMinimumSize(w, h)
+	if cw, ch := a.win.Size(); cw < w || ch < h {
+		if !a.theater && a.preTheater[0] > 0 {
+			a.win.SetSize(max(a.preTheater[0], w), max(a.preTheater[1], h))
+		} else {
+			a.win.SetSize(w, h)
+		}
 	}
 }
 

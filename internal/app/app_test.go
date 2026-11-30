@@ -2369,3 +2369,35 @@ func TestTopBarNoOverlap(t *testing.T) {
 		}
 	}
 }
+
+// 网页全屏 draws no top bar: the stage's top edge moves the window, so that
+// a compact window can still be dragged, while the picture below it keeps
+// toggling playback.
+func TestTheaterTopEdgeMovesWindow(t *testing.T) {
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	tt := newTester(a)
+	ready(t, a.pages[0].list[0])
+	a.fill()
+	a.theater = true
+	tt.SetSize(1100, 760)
+	tt.SetTitleBar(ui.TitleBar{Height: 56, Right: 138, Bottom: 56}) // Windows
+	tt.Frame()
+	tt.Move(550, 8)
+	tt.Frame()
+
+	paused := a.paused
+	tt.ClickAt(550, 16) // the strip along the top edge
+	tt.Frame()
+	if a.paused != paused {
+		t.Fatal("the stage's top edge toggled playback instead of moving the window")
+	}
+
+	tt.ClickAt(550, 300) // the picture, below the strip
+	tt.Frame()
+	if a.paused == paused {
+		t.Fatal("the picture below the strip no longer toggles playback")
+	}
+	if w := float32(1100) - 138; w <= 0 { // the strip clears Windows' buttons
+		t.Fatalf("no room left for the strip: %v", w)
+	}
+}

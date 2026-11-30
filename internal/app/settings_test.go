@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"douyin/internal/dy"
+	"github.com/egoist/mygo/ui"
 )
 
 // The settings start from the defaults, open from the dock, take a
@@ -70,6 +71,121 @@ func TestSettings(t *testing.T) {
 	}
 	if got := next.danmakuStyle(); got.Speed != 0.75 || got.Size != 21 || got.Weight != dmWeightNormal || got.Stroke != dmStrokeThick || got.Opacity != 0.75 || got.Area != 0.75 {
 		t.Fatalf("danmaku style read back: %+v", got)
+	}
+}
+
+func TestRegularWindowMinimum(t *testing.T) {
+	a := &app{}
+	if w, h := a.regularMinimum(); w != minWinW || h != minWinH {
+		t.Fatalf("默认最小尺寸为 %dx%d，期望 %dx%d", w, h, minWinW, minWinH)
+	}
+	a.compactWindow = true
+	if w, h := a.regularMinimum(); w != 320 || h != 180 {
+		t.Fatalf("紧凑最小尺寸为 %dx%d，期望 320x180", w, h)
+	}
+}
+
+func TestWindowOpacitySettings(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	a.loadSettings(file)
+	tt := newTester(a)
+	for _, label := range []string{"设置", "外观"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	if !tt.HasText("100%") || !tt.HasText("紧凑窗口") {
+		t.Fatalf("外观选项缺失：%q", tt.Texts())
+	}
+	if err := tt.Click("紧凑窗口开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.compactWindow {
+		t.Fatal("紧凑窗口开关未生效")
+	}
+	nextCompact := &app{}
+	nextCompact.loadSettings(file)
+	if !nextCompact.compactWindow {
+		t.Fatal("紧凑窗口设置未持久化")
+	}
+	if err := tt.Click("紧凑窗口开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("主窗口不透明度"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.windowOpacity(); got != 50 || !tt.HasText("50%") {
+		t.Fatalf("点击滑块中点后不透明度为 %d：%q", got, tt.Texts())
+	}
+	next := &app{}
+	next.loadSettings(file)
+	if got := next.windowOpacity(); got != 50 {
+		t.Fatalf("重启后不透明度为 %d，期望 50", got)
+	}
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	next.loadSettings(file)
+	if got, saved := a.windowOpacity(), next.windowOpacity(); got != maxWindowOpacity || saved != maxWindowOpacity {
+		t.Fatalf("恢复完全不透明失败：当前 %d，保存 %d", got, saved)
+	}
+	tt.Key(0, ui.KeyHome)
+	tt.Frame()
+	if got := a.windowOpacity(); got != minWindowOpacity {
+		t.Fatalf("滑块下限不透明度为 %d，期望 %d", got, minWindowOpacity)
+	}
+	if !tt.HasText("窗口几乎看不见了") {
+		t.Fatalf("不透明度为 0 时没有说明如何恢复：%q", tt.Texts())
+	}
+	next.loadSettings(file)
+	if got := next.windowOpacity(); got != minWindowOpacity {
+		t.Fatalf("下限不透明度持久化为 %d，期望 %d", got, minWindowOpacity)
+	}
+}
+
+// 0% must be saved as such rather than falling back to the default, which is
+// what a settings file without the field means.
+func TestWindowOpacityZero(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	a := &app{}
+	a.loadSettings(file)
+	if got := a.windowOpacity(); got != maxWindowOpacity {
+		t.Fatalf("默认不透明度为 %d，期望 %d", got, maxWindowOpacity)
+	}
+	a.setWindowOpacity(minWindowOpacity)
+	a.saveSettings()
+	next := &app{}
+	next.loadSettings(file)
+	if got := next.windowOpacity(); got != minWindowOpacity {
+		t.Fatalf("重启后不透明度为 %d，期望 %d", got, minWindowOpacity)
+	}
+}
+
+func TestLoadInvalidWindowTransparency(t *testing.T) {
+	for _, tc := range []struct {
+		data string
+		want int // the opacity the dialog shows
+	}{
+		{`{}`, 100},                       // a file from before the setting
+		{`{"windowTransparency":0}`, 100}, // fully opaque, as before
+		{`{"windowTransparency":30}`, 70},
+		{`{"windowTransparency":100}`, 0},
+		{`{"windowTransparency":-5}`, 100},
+		{`{"windowTransparency":101}`, 100},
+	} {
+		file := filepath.Join(t.TempDir(), "settings.json")
+		if err := os.WriteFile(file, []byte(tc.data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a := &app{}
+		a.loadSettings(file)
+		if got := a.windowOpacity(); got != tc.want {
+			t.Errorf("配置 %s 的不透明度为 %d，期望 %d", tc.data, got, tc.want)
+		}
 	}
 }
 

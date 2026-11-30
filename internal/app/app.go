@@ -318,26 +318,29 @@ type app struct {
 	dmSprites      dmSpriteCache           // cached GPU canvases for flying bullet comments
 	dmSettingsOpen bool                    // the bar's danmaku style popover
 
-	quality     string  // the definition chosen, "" or "智能" for Douyin's pick
-	liveQuality string  // the live room definition chosen, "" or "智能" for live default
-	volume      float64 // 0 to 1
-	muted       bool
-	clear       bool    // 清屏: the video alone, without its text, rail or bullet comments
-	theater     bool    // 网页全屏: the video fills the window, the dock and bars away
-	topLeftEnd  float32 // the top bar's left group's right edge, as laid out last (searchField)
-	topRightX   float32 // the top-right buttons' left edge, as laid out last
-	theaterMin  bool    // the window's least size is 网页全屏's (syncMinSize)
-	preTheater  [2]int  // the window's size as 网页全屏 began
-	qualityOpen bool    // the bar's menus
-	speedOpen   bool
-	volumeOpen  bool
-	pip         *mygo.Window // 小窗, which shows the current video over other windows
-	pipOn       bool
-	alwaysOnTop bool   // 窗口置顶: session-only, resets to false on restart
-	dmText      string // the bullet comment being written
-	dmBox       ui.Handle
-	later       map[string]bool // the videos in 稍后再看, by ID, as far as known
-	laterBusy   map[string]bool // those with a change on its way
+	quality            string  // the definition chosen, "" or "智能" for Douyin's pick
+	liveQuality        string  // the live room definition chosen, "" or "智能" for live default
+	volume             float64 // 0 to 1
+	muted              bool
+	clear              bool    // 清屏: the video alone, without its text, rail or bullet comments
+	theater            bool    // 网页全屏: the video fills the window, the dock and bars away
+	topLeftEnd         float32 // the top bar's left group's right edge, as laid out last (searchField)
+	topRightX          float32 // the top-right buttons' left edge, as laid out last
+	theaterMin         bool    // the window's least size is 网页全屏's (syncMinSize)
+	preTheater         [2]int  // the window's size as 网页全屏 began
+	minSize            [2]int  // the least size syncMinSize last gave the window
+	compactWindow      bool    // allow a PiP-sized main window
+	qualityOpen        bool    // the bar's menus
+	speedOpen          bool
+	volumeOpen         bool
+	pip                *mygo.Window // 小窗, which shows the current video over other windows
+	pipOn              bool
+	alwaysOnTop        bool   // 窗口置顶: session-only, resets to false on restart
+	windowTransparency int    // 主窗口的透明程度 0–100，零值即完全不透明
+	dmText             string // the bullet comment being written
+	dmBox              ui.Handle
+	later              map[string]bool // the videos in 稍后再看, by ID, as far as known
+	laterBusy          map[string]bool // those with a change on its way
 	// sendDanmaku and setLater write to Douyin; a test puts its own.
 	sendDanmaku func(id string, at time.Duration, text string) error
 	setLater    func(id string, on bool) error
@@ -2956,13 +2959,14 @@ func Run() error {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyProhibited)
 	}
 	mygo.App.WhenReady(func() {
+		minW, minH := a.regularMinimum()
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     a.windowTitle(),
 			Hidden:    os.Getenv("DY_LIVE_WRITE") != "",
 			Width:     1280,
 			Height:    820,
-			MinWidth:  minWinW,
-			MinHeight: minWinH,
+			MinWidth:  minW,
+			MinHeight: minH,
 			StateKey:  "main",
 			// As MySpotify's: no title bar, the window buttons inset at the top left.
 			TitleBarStyle:        mygo.TitleBarHidden,
@@ -2971,6 +2975,7 @@ func Run() error {
 			BackgroundColor:      onOff(a.orbit.theme == "dark" || a.orbit.theme == "" && mygo.Theme.IsDark(), darkPal.bgHex, lightPal.bgHex),
 			Content:              ui.View(a.view),
 		})
+		a.applyWindowOpacity()
 		a.win.OnClosed(func() {
 			a.hgClose()
 			a.biliClose()

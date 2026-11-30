@@ -19,32 +19,34 @@ import (
 // (连播, the bullet comments, the definition, the volume). They live beside
 // the login's cookies, and are saved as soon as one changes.
 type settings struct {
-	AutoNext       bool     `json:"autoNext"`
-	SkipLive       bool     `json:"skipLive,omitempty"`
-	Danmaku        bool     `json:"danmaku"`
-	DanmakuSpeed   float64  `json:"danmakuSpeed,omitempty"`
-	DanmakuSize    float32  `json:"danmakuSize,omitempty"`
-	DanmakuWeight  int      `json:"danmakuWeight,omitempty"`
-	DanmakuStroke  string   `json:"danmakuStroke,omitempty"`
-	DanmakuOpacity float32  `json:"danmakuOpacity,omitempty"`
-	DanmakuArea    float32  `json:"danmakuArea,omitempty"`
-	DanmakuMerge   *bool    `json:"danmakuMerge,omitempty"` // nil or true folds repeats into one, as 来了×12
-	DanmakuBlock   []string `json:"danmakuBlock,omitempty"` // words whose bullet comments are not shown
-	Quality        string   `json:"quality"`                // "" or 智能 for Douyin's pick
-	LiveQuality    string   `json:"liveQuality,omitempty"`  // "" or 智能 for live default
-	Volume         float64  `json:"volume"`
-	PlaybackSpeed  float64  `json:"playbackSpeed"`
-	Muted          bool     `json:"muted"`
-	AutoUpdate     bool     `json:"autoUpdate"`
-	Theme          string   `json:"theme,omitempty"` // "", "light", or "dark"
-	Mode           string   `json:"mode,omitempty"`
-	HGDirect       *bool    `json:"hgDirect,omitempty"`
-	HGSignerURL    string   `json:"hgSignerURL,omitempty"`
-	HGSignerToken  string   `json:"hgSignerToken,omitempty"`
-	ProxyURL       string   `json:"proxyUrl,omitempty"`     // TikTok's proxy, http(s):// or socks5://; "" finds the system's
-	TikTokRegion   string   `json:"tiktokRegion,omitempty"` // e.g. "US", "JP", "GB"
-	Subtitles      *bool    `json:"subtitles,omitempty"`    // nil or true shows WebVTT subtitles on TikTok
-	SubTranslate   *bool    `json:"subTranslate,omitempty"` // nil or true translates non-Chinese subtitles to Chinese
+	AutoNext           bool     `json:"autoNext"`
+	SkipLive           bool     `json:"skipLive,omitempty"`
+	Danmaku            bool     `json:"danmaku"`
+	DanmakuSpeed       float64  `json:"danmakuSpeed,omitempty"`
+	DanmakuSize        float32  `json:"danmakuSize,omitempty"`
+	DanmakuWeight      int      `json:"danmakuWeight,omitempty"`
+	DanmakuStroke      string   `json:"danmakuStroke,omitempty"`
+	DanmakuOpacity     float32  `json:"danmakuOpacity,omitempty"`
+	DanmakuArea        float32  `json:"danmakuArea,omitempty"`
+	DanmakuMerge       *bool    `json:"danmakuMerge,omitempty"` // nil or true folds repeats into one, as 来了×12
+	DanmakuBlock       []string `json:"danmakuBlock,omitempty"` // words whose bullet comments are not shown
+	Quality            string   `json:"quality"`                // "" or 智能 for Douyin's pick
+	LiveQuality        string   `json:"liveQuality,omitempty"`  // "" or 智能 for live default
+	Volume             float64  `json:"volume"`
+	PlaybackSpeed      float64  `json:"playbackSpeed"`
+	Muted              bool     `json:"muted"`
+	AutoUpdate         bool     `json:"autoUpdate"`
+	Theme              string   `json:"theme,omitempty"`              // "", "light", or "dark"
+	WindowTransparency int      `json:"windowTransparency,omitempty"` // 透明程度 0–100；缺省与零值都是完全不透明
+	CompactWindow      bool     `json:"compactWindow,omitempty"`
+	Mode               string   `json:"mode,omitempty"`
+	HGDirect           *bool    `json:"hgDirect,omitempty"`
+	HGSignerURL        string   `json:"hgSignerURL,omitempty"`
+	HGSignerToken      string   `json:"hgSignerToken,omitempty"`
+	ProxyURL           string   `json:"proxyUrl,omitempty"`     // TikTok's proxy, http(s):// or socks5://; "" finds the system's
+	TikTokRegion       string   `json:"tiktokRegion,omitempty"` // e.g. "US", "JP", "GB"
+	Subtitles          *bool    `json:"subtitles,omitempty"`    // nil or true shows WebVTT subtitles on TikTok
+	SubTranslate       *bool    `json:"subTranslate,omitempty"` // nil or true translates non-Chinese subtitles to Chinese
 }
 
 func (s settings) equal(other settings) bool {
@@ -83,6 +85,8 @@ func (s settings) equal(other settings) bool {
 		s.Muted == other.Muted &&
 		s.AutoUpdate == other.AutoUpdate &&
 		s.Theme == other.Theme &&
+		s.WindowTransparency == other.WindowTransparency &&
+		s.CompactWindow == other.CompactWindow &&
 		s.Mode == other.Mode &&
 		d1 == d2 &&
 		s.HGSignerURL == other.HGSignerURL &&
@@ -133,6 +137,9 @@ func (a *app) loadSettings(file string) {
 	a.dmMergeOff = s.DanmakuMerge != nil && !*s.DanmakuMerge
 	a.setDanmakuBlock(s.DanmakuBlock)
 	a.orbit.theme = s.Theme
+	a.windowTransparency = normalizeWindowTransparency(s.WindowTransparency)
+	a.applyWindowOpacity()
+	a.compactWindow = s.CompactWindow
 	a.mode = parseAppMode(s.Mode)
 	a.hgDirect = hgDirect
 	a.hgSignerURL = strings.TrimSpace(s.HGSignerURL)
@@ -173,33 +180,73 @@ func (a *app) current() settings {
 		subTr = &f
 	}
 	return settings{
-		AutoNext:       a.autoNext,
-		SkipLive:       a.skipLive,
-		Danmaku:        !a.dmOff,
-		DanmakuSpeed:   dm.Speed,
-		DanmakuSize:    dm.Size,
-		DanmakuWeight:  dm.Weight,
-		DanmakuStroke:  dm.Stroke,
-		DanmakuOpacity: dm.Opacity,
-		DanmakuArea:    dm.Area,
-		DanmakuMerge:   dmMerge,
-		DanmakuBlock:   a.dmBlock,
-		Quality:        a.quality,
-		LiveQuality:    a.liveQuality,
-		Volume:         a.volume,
-		PlaybackSpeed:  a.playSpeed(),
-		Muted:          a.muted,
-		AutoUpdate:     a.upd.auto,
-		Theme:          a.orbit.theme,
-		Mode:           a.mode.String(),
-		HGDirect:       &hgDirect,
-		HGSignerURL:    strings.TrimSpace(a.hgSignerURL),
-		HGSignerToken:  strings.TrimSpace(a.hgSignerToken),
-		ProxyURL:       a.proxyURL,
-		TikTokRegion:   region,
-		Subtitles:      subs,
-		SubTranslate:   subTr,
+		AutoNext:           a.autoNext,
+		SkipLive:           a.skipLive,
+		Danmaku:            !a.dmOff,
+		DanmakuSpeed:       dm.Speed,
+		DanmakuSize:        dm.Size,
+		DanmakuWeight:      dm.Weight,
+		DanmakuStroke:      dm.Stroke,
+		DanmakuOpacity:     dm.Opacity,
+		DanmakuArea:        dm.Area,
+		DanmakuMerge:       dmMerge,
+		DanmakuBlock:       a.dmBlock,
+		Quality:            a.quality,
+		LiveQuality:        a.liveQuality,
+		Volume:             a.volume,
+		PlaybackSpeed:      a.playSpeed(),
+		Muted:              a.muted,
+		AutoUpdate:         a.upd.auto,
+		Theme:              a.orbit.theme,
+		WindowTransparency: a.windowTransparency,
+		CompactWindow:      a.compactWindow,
+		Mode:               a.mode.String(),
+		HGDirect:           &hgDirect,
+		HGSignerURL:        strings.TrimSpace(a.hgSignerURL),
+		HGSignerToken:      strings.TrimSpace(a.hgSignerToken),
+		ProxyURL:           a.proxyURL,
+		TikTokRegion:       region,
+		Subtitles:          subs,
+		SubTranslate:       subTr,
 	}
+}
+
+const (
+	minWindowOpacity = 0 // 0%: the window is invisible, though still there
+	maxWindowOpacity = 100
+	// Below this the window is hard to see, and the dialog says how to get
+	// it back.
+	nearInvisibleOpacity = 10
+)
+
+// normalizeWindowTransparency keeps a transparency in range; anything else,
+// as a damaged or hand-edited file may hold, is a fully opaque window.
+func normalizeWindowTransparency(percent int) int {
+	if percent < minWindowOpacity || percent > maxWindowOpacity {
+		return 0
+	}
+	return percent
+}
+
+// applyWindowOpacity puts the main window's transparency on it.
+func (a *app) applyWindowOpacity() {
+	if a.win != nil {
+		opacity := maxWindowOpacity - normalizeWindowTransparency(a.windowTransparency)
+		a.win.SetOpacity(float64(opacity) / maxWindowOpacity)
+	}
+}
+
+// setWindowOpacity takes the main window's opacity, 0% to 100%, and applies
+// it: the slider's own measure, the transparency its reverse.
+func (a *app) setWindowOpacity(percent int) {
+	a.windowTransparency = maxWindowOpacity - min(max(percent, minWindowOpacity), maxWindowOpacity)
+	a.applyWindowOpacity()
+}
+
+// windowOpacity is the main window's opacity, 0% to 100%, as the dialog
+// shows it.
+func (a *app) windowOpacity() int {
+	return maxWindowOpacity - normalizeWindowTransparency(a.windowTransparency)
 }
 
 // saveSettings writes the settings once they changed, as each frame ends.
@@ -232,13 +279,14 @@ type settingsPage int
 const (
 	settingsPlay settingsPage = iota
 	settingsDanmaku
+	settingsAppearance
 	settingsHongguo
 	settingsKeys
 	settingsAccount
 	settingsUpdate
 )
 
-var settingsPageNames = [...]string{"播放", "弹幕", "红果短剧", "快捷键", "账号", "更新"}
+var settingsPageNames = [...]string{"播放", "弹幕", "外观", "红果短剧", "快捷键", "账号", "更新"}
 
 // openSettings opens the settings on page p rather than the mode's own.
 func (a *app) openSettings(p settingsPage) {
@@ -410,6 +458,28 @@ func (a *app) settingsBody(c *ui.Context) {
 				})
 			})
 		}
+	case settingsAppearance:
+		group("", func() {
+			note := "数值越低，主窗口越透明；0% 完全看不见，100% 为完全不透明。"
+			if a.windowOpacity() < nearInvisibleOpacity {
+				note = "窗口几乎看不见了：按 End 键或把滑块拖回右侧即可恢复。"
+			}
+			row("窗口透明度", note, func() {
+				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+					percent := float64(a.windowOpacity())
+					if ui.Slider(c.Key("windowOpacity"), &percent, minWindowOpacity, maxWindowOpacity).
+						Width(148).Step(5).FocusRing(true).Label("主窗口不透明度").Changed() {
+						a.setWindowOpacity(int(percent))
+					}
+					ui.Text(c, fmt.Sprintf("%.0f%%", percent)).Width(44).FontSize(13).TextColor(pal.strong)
+				})
+			})
+			row("紧凑窗口", "允许将主窗口缩小到画中画尺寸（约 320 × 180）。", func() {
+				if ui.Switch(c.Key("compactWindow"), &a.compactWindow).Label("紧凑窗口开关").Changed() {
+					a.syncMinSize()
+				}
+			})
+		})
 	case settingsDanmaku:
 		on := !a.dmOff
 		group("", func() {

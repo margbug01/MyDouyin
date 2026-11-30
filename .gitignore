@@ -3,5 +3,7 @@ ref/
 !testdata/silent.mp4
 build.noindex/
 .wrangler/
+.idea/
+.workbuddy/
 .DS_Store
 /douyin
