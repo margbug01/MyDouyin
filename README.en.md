@@ -284,7 +284,6 @@ MyDouyin builds on and draws inspiration from the following open-source projects
 - **[openhongguo](https://github.com/beilunyang/openhongguo)** (and upstream contributor **[J3n5en/openhongguo](https://github.com/J3n5en/openhongguo)**): Open-source Hongguo Short Drama protocol research and Go SDK behind MyHongguo mode.
 - **[purego](https://github.com/ebitengine/purego)**: Calling native OS libraries from Go without CGo.
 - **[gen2brain/h265](https://github.com/gen2brain/h265)**: Pure-Go HEVC / HEIC decoding that renders Hongguo covers on Windows without Store codec packs.
-- **[@uttogg](https://github.com/uttogg)**: Contributed TikTok integration, multilingual WebVTT subtitles, and translation support ([#6](https://github.com/margbug01/MyDouyin/pull/6)); **[@DaYePython](https://github.com/DaYePython)**: Contributed global Always-on-Top window pinning ([#14](https://github.com/margbug01/MyDouyin/pull/14)). Thanks as well to everyone in the open-source community who tested builds, reported bugs, and shared feedback.
 
 ## Community Links
 

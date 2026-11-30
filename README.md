@@ -289,7 +289,6 @@ MyDouyin 的实现借鉴并受益于以下优秀开源项目与社区贡献者�
 - **[openhongguo](https://github.com/beilunyang/openhongguo)**（及上游修复贡献者 **[J3n5en/openhongguo](https://github.com/J3n5en/openhongguo)**）：开源红果短剧协议分析与 Go SDK，为 MyHongguo 红果短剧模式提供了核心支持。
 - **[purego](https://github.com/ebitengine/purego)**：让 Go 程序无需 CGo 即可直接调用系统原生动态库。
 - **[gen2brain/h265](https://github.com/gen2brain/h265)**：纯 Go HEVC / HEIC 图像解码实现，使 Windows 端无需微软商店扩展即可直接显示红果短剧封面。
-- **[@uttogg](https://github.com/uttogg)**：贡献 TikTok 接入、WebVTT 多语言字幕与翻译支持（[#6](https://github.com/margbug01/MyDouyin/pull/6)）；**[@DaYePython](https://github.com/DaYePython)**：贡献全局窗口置顶能力（[#14](https://github.com/margbug01/MyDouyin/pull/14)）。感谢所有体验反馈、提出建议与分享思路的开源社区朋友们。
 
 ## 友链
 

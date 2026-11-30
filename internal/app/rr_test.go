@@ -32,6 +32,7 @@ type stubRRService struct {
 
 	categoriesFn     func(ctx context.Context) ([]rr.Channel, error)
 	homePageFn       func(ctx context.Context, position string, pageNum int) (rr.HomePage, error)
+	recommendFlowFn  func(ctx context.Context, flow rr.InfoFlow, position int) (rr.FlowPage, error)
 	filterPanelFn    func(ctx context.Context) ([]rr.FilterRow, error)
 	filterSearchFn   func(ctx context.Context, q rr.FilterQuery) (rr.Page[rr.Drama], error)
 	rankHomeFn       func(ctx context.Context) ([]rr.RankContainer, error)
@@ -90,6 +91,16 @@ func (s *stubRRService) HomePage(ctx context.Context, position string, pageNum i
 		return fn(ctx, position, pageNum)
 	}
 	return rr.HomePage{}, nil
+}
+
+func (s *stubRRService) RecommendFlow(ctx context.Context, flow rr.InfoFlow, position int) (rr.FlowPage, error) {
+	s.mu.Lock()
+	fn := s.recommendFlowFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, flow, position)
+	}
+	return rr.FlowPage{}, nil
 }
 
 func (s *stubRRService) FilterPanel(ctx context.Context) ([]rr.FilterRow, error) {
@@ -600,6 +611,43 @@ func TestRRModeSwitchPersistenceAndSuspend(t *testing.T) {
 	fp1 := opened.at(1)
 	if got := fp1.Position(); got != 75*time.Second {
 		t.Fatalf("resumed player position = %v, want 1m15s", got)
+	}
+}
+
+// The 短剧 channel is a 猜你喜欢 flow and nothing else: its dramas show on
+// entry, and 加载更多 goes on from where the last batch ended.
+func TestRRHomeShowsInfoFlowChannel(t *testing.T) {
+	var asked []int
+	svc := &stubRRService{
+		categoriesFn: func(context.Context) ([]rr.Channel, error) {
+			return []rr.Channel{{ID: "4495", Name: "短剧", Position: "CHANNEL_PLAYLET"}}, nil
+		},
+		homePageFn: func(_ context.Context, _ string, pageNum int) (rr.HomePage, error) {
+			return rr.HomePage{Page: pageNum, Flow: &rr.InfoFlow{ComponentID: "6972", Name: "猜你喜欢", Playlet: true}}, nil
+		},
+		recommendFlowFn: func(_ context.Context, flow rr.InfoFlow, position int) (rr.FlowPage, error) {
+			if flow.ComponentID != "6972" || !flow.Playlet {
+				t.Errorf("flow = %+v", flow)
+			}
+			asked = append(asked, position)
+			if position == 0 {
+				return rr.FlowPage{Items: []rr.Drama{{ID: "61481", Title: "阎王出山", DramaType: "PLAYLET"}}, Next: 20, HasMore: true}, nil
+			}
+			return rr.FlowPage{Items: []rr.Drama{{ID: "61482", Title: "千金归来", DramaType: "PLAYLET"}}, Next: 40}, nil
+		},
+	}
+	a, tt, _ := newRRTestApp(t, svc, nil)
+	a.switchMode(modeRenren)
+	waitRRPost(t, a, tt, func() bool { return tt.HasText("阎王出山") })
+	if !tt.HasText("猜你喜欢") || tt.HasText("该频道暂无推荐内容") {
+		t.Fatalf("短剧 channel texts = %q", tt.Texts())
+	}
+	if err := tt.Click("加载更多"); err != nil {
+		t.Fatal(err)
+	}
+	waitRRPost(t, a, tt, func() bool { return tt.HasText("千金归来") && tt.HasText("已展示全部推荐内容") })
+	if len(asked) != 2 || asked[0] != 0 || asked[1] != 20 {
+		t.Fatalf("flow positions asked = %v, want [0 20]", asked)
 	}
 }
 

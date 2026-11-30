@@ -469,6 +469,7 @@ func (a *app) rrHomeView(c *ui.Context, r *rrApp) {
 
 	feedKey := rrChannelFeedKey(ch)
 	feed := r.homeFeed(feedKey)
+	shelves := feed.shelves()
 	cols := rrPosterCols(winW, inset)
 
 	// Trigger next page when scrolled near bottom.
@@ -483,8 +484,8 @@ func (a *app) rrHomeView(c *ui.Context, r *rrApp) {
 			a.rrBannerStrip(c, r, feedKey, feed.banners)
 		}
 
-		// Curated shelves
-		for si, sec := range feed.sections {
+		// Curated shelves, then 猜你喜欢
+		for si, sec := range shelves {
 			if len(sec.Items) == 0 {
 				continue
 			}
@@ -517,16 +518,16 @@ func (a *app) rrHomeView(c *ui.Context, r *rrApp) {
 		ui.Column(c.Key("rr-home-foot:"+feedKey)).FillWidth().Padding(8, 0, 16, 0).AlignItems(ui.Center).Gap(10).Children(func() {
 			if feed.err != "" {
 				a.rrErrorBanner(c, "home:"+feedKey, feed.err, func() {
-					a.rrLoadHome(ch, len(feed.sections) == 0 && len(feed.banners) == 0)
+					a.rrLoadHome(ch, len(shelves) == 0 && len(feed.banners) == 0)
 				})
 				return
 			}
 			switch {
 			case feed.loading:
 				ui.Text(c, "载入推荐内容中…").FontSize(12.5).TextColor(pal.faint)
-			case feed.loaded && len(feed.sections) == 0 && len(feed.banners) == 0:
+			case feed.loaded && len(shelves) == 0 && len(feed.banners) == 0:
 				ui.Text(c, "该频道暂无推荐内容").FontSize(13).TextColor(pal.faint)
-			case feed.hasMore && len(feed.sections) > 0:
+			case feed.hasMore && len(shelves) > 0:
 				if ui.Button(c.Key("rr-home-more:"+feedKey), "加载更多").Clicked() {
 					a.rrLoadHome(ch, false)
 				}

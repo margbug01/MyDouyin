@@ -127,17 +127,24 @@ func (l *rrDramaList) removeByID(id string) {
 }
 
 // rrHomeFeed holds one channel's hero banners, curated shelves, and scroll state.
+// Once the shelves' pages run out, it goes on with the channel's 猜你喜欢 flow,
+// whose dramas gather in flowItems.
 type rrHomeFeed struct {
-	banners  []rr.Banner
-	sections []rr.Section
-	seenSec  map[string]bool
-	page     int
-	hasMore  bool
-	loaded   bool
-	loading  bool
-	err      string
-	scroll   ui.ScrollState
-	gen      int
+	banners   []rr.Banner
+	sections  []rr.Section
+	seenSec   map[string]bool
+	page      int
+	pagesDone bool
+	flow      *rr.InfoFlow
+	flowPos   int
+	flowItems []rr.Drama
+	flowSeen  map[string]bool
+	hasMore   bool
+	loaded    bool
+	loading   bool
+	err       string
+	scroll    ui.ScrollState
+	gen       int
 }
 
 func newRRHomeFeed() *rrHomeFeed {
@@ -150,6 +157,11 @@ func (f *rrHomeFeed) reset() {
 	f.sections = nil
 	f.seenSec = map[string]bool{}
 	f.page = 1
+	f.pagesDone = false
+	f.flow = nil
+	f.flowPos = 0
+	f.flowItems = nil
+	f.flowSeen = nil
 	f.hasMore = true
 	f.loaded = false
 	f.loading = false
@@ -176,6 +188,31 @@ func (f *rrHomeFeed) appendSections(sections []rr.Section) int {
 		added++
 	}
 	return added
+}
+
+func (f *rrHomeFeed) appendFlow(items []rr.Drama) int {
+	if f.flowSeen == nil {
+		f.flowSeen = map[string]bool{}
+	}
+	added := 0
+	for _, d := range items {
+		if f.flowSeen[d.ID] {
+			continue
+		}
+		f.flowSeen[d.ID] = true
+		f.flowItems = append(f.flowItems, d)
+		added++
+	}
+	return added
+}
+
+// shelves is what the home view draws: the curated shelves, then the flow.
+func (f *rrHomeFeed) shelves() []rr.Section {
+	if f.flow == nil || len(f.flowItems) == 0 {
+		return f.sections
+	}
+	flow := rr.Section{ID: "flow:" + f.flow.ComponentID, Name: f.flow.Name, Items: f.flowItems}
+	return append(f.sections[:len(f.sections):len(f.sections)], flow)
 }
 
 // rrPage is one pushed sub-page in MyRenren (search results or watch player).
@@ -623,10 +660,33 @@ func (a *app) rrLoadHome(ch rr.Channel, reset bool) {
 	feed.loading = true
 	feed.err = ""
 	gen := feed.gen
-	reqPage := max(1, feed.page)
-	pos := ch.Position
 	svc := r.svc
 
+	if feed.pagesDone && feed.flow != nil {
+		flow, from := *feed.flow, feed.flowPos
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), rrRequestTimeout)
+			fp, err := svc.RecommendFlow(ctx, flow, from)
+			cancel()
+			a.post(func() {
+				if a.rr != r || feed.gen != gen {
+					return
+				}
+				feed.loading = false
+				if err != nil {
+					feed.err = err.Error()
+					return
+				}
+				added := feed.appendFlow(fp.Items)
+				feed.flowPos = fp.Next
+				feed.hasMore = fp.HasMore && added > 0
+			})
+		}()
+		return
+	}
+
+	reqPage := max(1, feed.page)
+	pos := ch.Position
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), rrRequestTimeout)
 		hp, err := svc.HomePage(ctx, pos, reqPage)
@@ -651,7 +711,16 @@ func (a *app) rrLoadHome(ch rr.Channel, reset bool) {
 				nextPage = hp.Page + 1
 			}
 			feed.page = nextPage
-			feed.hasMore = hp.HasMore && added > 0
+			if hp.Flow != nil {
+				feed.flow = hp.Flow
+			}
+			feed.pagesDone = !hp.HasMore || added == 0
+			feed.hasMore = !feed.pagesDone || feed.flow != nil
+			if feed.pagesDone && feed.flow != nil && len(feed.flowItems) == 0 {
+				// The flow's first batch follows the last shelf straight away:
+				// the 短剧 channel has nothing else to show or scroll.
+				a.rrLoadHome(ch, false)
+			}
 		})
 	}()
 }

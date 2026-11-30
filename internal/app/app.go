@@ -1000,6 +1000,7 @@ func (a *app) setPip(on bool) {
 		Content:         ui.View(a.pipView),
 	})
 	a.pip.SetAlwaysOnTop(true)
+	a.pip.SetOpacity(1 - a.seeThrough)
 	w := a.pip
 	w.OnClosed(func() {
 		if a.pip == w { // closed from its own window
@@ -1012,10 +1013,46 @@ func (a *app) setPip(on bool) {
 
 // syncAlwaysOnTop applies the main window's always-on-top state without
 // changing workspace visibility (stays on the current macOS Space).
+// A pinned window is as see-through as the user set, an unpinned one opaque.
 func (a *app) syncAlwaysOnTop() {
 	if a.win != nil {
 		a.win.SetAlwaysOnTop(a.alwaysOnTop)
+		a.win.SetOpacity(1 - onOff(a.alwaysOnTop, a.seeThrough, 0))
 	}
+	if a.pip != nil {
+		a.pip.SetOpacity(1 - a.seeThrough)
+	}
+}
+
+const maxSeeThrough = 0.7
+
+// seeThroughSteps are the pin button's menu's, opaque first.
+var seeThroughSteps = []float64{0, 0.2, 0.4, 0.6}
+
+func seeThroughLabel(v float64) string {
+	if v == 0 {
+		return "不透明"
+	}
+	return fmt.Sprintf("透明度 %d%%", int(math.Round(v*100)))
+}
+
+// setSeeThrough makes the windows on top v see-through, in tenths, for
+// watching over other work (#15), as the keys, the pin button's menu and
+// the settings' slider do.
+func (a *app) setSeeThrough(v float64) {
+	a.seeThrough = min(maxSeeThrough, max(0, math.Round(v*10)/10))
+	a.syncAlwaysOnTop()
+}
+
+// pickSeeThrough sets it from the keys or the pin button's menu, and out of
+// 小窗 pins the main window if it is to be see-through, as one under the
+// others has no use for it.
+func (a *app) pickSeeThrough(v float64) {
+	if a.pip == nil && v > 0.05 {
+		a.alwaysOnTop = true
+	}
+	a.setSeeThrough(v)
+	a.toast = seeThroughLabel(a.seeThrough)
 }
 
 // toggleAlwaysOnTop pins the main window over the others, or not, for this
@@ -1023,7 +1060,7 @@ func (a *app) syncAlwaysOnTop() {
 func (a *app) toggleAlwaysOnTop() {
 	a.alwaysOnTop = !a.alwaysOnTop
 	a.syncAlwaysOnTop()
-	a.toast = onOff(a.alwaysOnTop, "已置顶窗口", "已取消置顶")
+	a.toast = onOff(a.alwaysOnTop, "已置顶窗口，"+seeThroughKeyName+" 调透明度", "已取消置顶")
 }
 
 // setSpeed plays every video at s, and the ones to come.

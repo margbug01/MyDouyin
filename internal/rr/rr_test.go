@@ -893,6 +893,64 @@ func TestDramaSecondarySeasonMapping(t *testing.T) {
 	}
 }
 
+// A channel's 猜你喜欢 section carries no dramas: HomePage hands it back as a
+// flow, and RecommendFlow pages it the way web_pc does for 短剧 and the rest.
+func TestHomeInfoFlow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		verifySignedRequest(t, r)
+		q := r.URL.Query()
+		switch {
+		case r.URL.Path == "/m-station/app/page":
+			_, _ = io.WriteString(w, `{"code":"0000","data":{"bannerTop":null,"sections":[`+
+				`{"id":6972,"name":"猜你喜欢","sectionType":"PLAYLET_INFO_FLOW","sectionContents":[]}],"isEnd":true}}`)
+		case r.URL.Path == "/m-station/group/recommend" && q.Get("componentType") == "PLAYLET_INFO_FLOW" && q.Get("componentId") == "6972" && q.Get("position") == "0":
+			_, _ = io.WriteString(w, `{"code":"0000","data":{"content":[`+
+				`{"recommendType":"DRAMA","recommendContent":{"dramaId":61481,"title":"阎王出山","dramaType":"PLAYLET"}},`+
+				`{"recommendType":"AD","recommendContent":{"dramaId":1,"title":"广告"}}`+
+				`],"end":false,"nextPosition":20}}`)
+		case r.URL.Path == "/m-station/group/recommend" && q.Get("onlyDrama") == "true" && q.Get("componentId") == "2858" && q.Get("position") == "40":
+			_, _ = io.WriteString(w, `{"code":"0000","data":{"content":[`+
+				`{"recommendType":"DRAMA","recommendContent":{"dramaId":50115,"title":"无人区","dramaType":"MOVIE"}}],"end":false}}`)
+		case r.URL.Path == "/m-station/group/recommend":
+			_, _ = io.WriteString(w, `{"code":"0000","data":{"content":[],"end":true}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(Config{APIBase: srv.URL, Direct: true})
+	ctx := context.Background()
+	hp, err := c.HomePage(ctx, "CHANNEL_PLAYLET", 1)
+	if err != nil {
+		t.Fatalf("HomePage: %v", err)
+	}
+	if hp.Flow == nil || *hp.Flow != (InfoFlow{ComponentID: "6972", Name: "猜你喜欢", Playlet: true}) || len(hp.Sections) != 0 {
+		t.Fatalf("flow = %+v, sections = %+v", hp.Flow, hp.Sections)
+	}
+
+	fp, err := c.RecommendFlow(ctx, *hp.Flow, 0)
+	if err != nil {
+		t.Fatalf("RecommendFlow playlet: %v", err)
+	}
+	if len(fp.Items) != 1 || fp.Items[0].ID != "61481" || fp.Next != 20 || !fp.HasMore {
+		t.Fatalf("playlet flow = %+v", fp)
+	}
+
+	fp, err = c.RecommendFlow(ctx, InfoFlow{ComponentID: "2858", Name: "猜你喜欢"}, 40)
+	if err != nil {
+		t.Fatalf("RecommendFlow movie: %v", err)
+	}
+	if len(fp.Items) != 1 || fp.Items[0].Title != "无人区" || fp.Next != 60 || !fp.HasMore {
+		t.Fatalf("movie flow = %+v", fp)
+	}
+
+	fp, err = c.RecommendFlow(ctx, InfoFlow{ComponentID: "2858"}, 60)
+	if err != nil || len(fp.Items) != 0 || fp.HasMore {
+		t.Fatalf("flow end = %+v, %v", fp, err)
+	}
+}
+
 func TestLive(t *testing.T) {
 	if os.Getenv("DY_RR_LIVE") != "1" {
 		t.Skip("set DY_RR_LIVE=1 to run live Renren Video smoke test")

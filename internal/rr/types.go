@@ -63,10 +63,27 @@ type Section struct {
 	Items []Drama
 }
 
+// InfoFlow is a channel's endless 猜你喜欢 shelf. It closes the channel's last
+// page with no dramas of its own; they come from RecommendFlow. The 短剧
+// channel is this shelf alone.
+type InfoFlow struct {
+	ComponentID string
+	Name        string
+	Playlet     bool // PLAYLET_INFO_FLOW rather than INFO_FLOW
+}
+
+// FlowPage is one batch of an InfoFlow, Next being the position to ask next.
+type FlowPage struct {
+	Items   []Drama
+	Next    int
+	HasMore bool
+}
+
 // HomePage is one page of a channel feed.
 type HomePage struct {
 	Banners  []Banner
 	Sections []Section
+	Flow     *InfoFlow // set on the page whose last section is the 猜你喜欢 flow
 	Page     int
 	HasMore  bool
 }
@@ -339,6 +356,7 @@ type Page[T any] struct {
 type Service interface {
 	Categories(ctx context.Context) ([]Channel, error)
 	HomePage(ctx context.Context, position string, pageNum int) (HomePage, error)
+	RecommendFlow(ctx context.Context, flow InfoFlow, position int) (FlowPage, error)
 	FilterPanel(ctx context.Context) ([]FilterRow, error)
 	FilterSearch(ctx context.Context, q FilterQuery) (Page[Drama], error)
 	RankHome(ctx context.Context) ([]RankContainer, error)

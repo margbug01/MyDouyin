@@ -86,10 +86,12 @@ var seekKeys = []playerKey{
 
 // The window's own keys, which view registers, named as this OS has them.
 var (
-	pinKeyName = onOff(runtime.GOOS == "darwin", "⌘⇧T", "Ctrl + Shift + T")
-	appKeys    = []playerKey{
-		{name: onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5", "Ctrl + 1 / 2 / 3 / 4 / 5"), what: "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩 / YouTube"},
+	pinKeyName        = onOff(runtime.GOOS == "darwin", "⌘⇧T", "Ctrl + Shift + T")
+	seeThroughKeyName = onOff(runtime.GOOS == "darwin", "⌘⇧[ / ⌘⇧]", "Ctrl + Shift + [ / ]")
+	appKeys           = []playerKey{
+		{name: onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6"), what: "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩 / YouTube / 人人视频"},
 		{name: pinKeyName, what: "窗口置顶"},
+		{name: seeThroughKeyName, what: "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 	}
 )
 

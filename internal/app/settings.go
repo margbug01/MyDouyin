@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -94,7 +95,8 @@ func (s settings) equal(other settings) bool {
 		s.ProxyURL == other.ProxyURL &&
 		s.TikTokRegion == other.TikTokRegion &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
-		eqBoolPtr(s.SubTranslate, other.SubTranslate, true)
+		eqBoolPtr(s.SubTranslate, other.SubTranslate, true) &&
+		s.SeeThrough == other.SeeThrough
 }
 
 // defaultSettings are a first launch's. HGDirect stays nil so unmarshaling
@@ -149,6 +151,7 @@ func (a *app) loadSettings(file string) {
 	a.setSpeed(s.PlaybackSpeed)
 	a.subtitlesOff = s.Subtitles != nil && !*s.Subtitles
 	a.subTranslateOff = s.SubTranslate != nil && !*s.SubTranslate
+	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
@@ -440,6 +443,17 @@ func (a *app) settingsBody(c *ui.Context) {
 				if ui.Select(c.Key("quality"), &q, qualityChoices).Width(120).Label("清晰度").Changed() {
 					a.setQuality(q)
 				}
+			})
+		})
+		group("窗口", func() {
+			row("透明度", "窗口置顶和小窗时生效，也可按 "+seeThroughKeyName+" 或右键置顶按钮", func() {
+				tenths := math.Round(a.seeThrough * 10) // whole steps: a step of 0.1 snaps 0.7 down to 0.6
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					if ui.Slider(c.Key("seeThrough"), &tenths, 0, maxSeeThrough*10).Step(1).Width(160).Label("窗口透明度").Changed() {
+						a.setSeeThrough(tenths / 10)
+					}
+					ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(a.seeThrough*100)))).FontSize(13).TextColor(pal.muted).Width(36)
+				})
 			})
 		})
 		if a.isTikTok() || a.mode == modeYouTube {

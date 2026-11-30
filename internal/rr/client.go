@@ -469,8 +469,17 @@ func (c *Client) HomePage(ctx context.Context, position string, pageNum int) (Ho
 		})
 	}
 
+	var flow *InfoFlow
 	sections := make([]Section, 0, len(payload.Sections))
 	for _, s := range payload.Sections {
+		if s.SectionType == "INFO_FLOW" || s.SectionType == "PLAYLET_INFO_FLOW" {
+			flow = &InfoFlow{
+				ComponentID: s.ID.String(),
+				Name:        strings.TrimSpace(s.Name),
+				Playlet:     s.SectionType == "PLAYLET_INFO_FLOW",
+			}
+			continue
+		}
 		var items []Drama
 		seen := make(map[string]bool)
 		addDrama := func(d Drama) {
@@ -515,8 +524,61 @@ func (c *Client) HomePage(ctx context.Context, position string, pageNum int) (Ho
 	return HomePage{
 		Banners:  banners,
 		Sections: sections,
+		Flow:     flow,
 		Page:     pageNum,
 		HasMore:  !bool(payload.IsEnd) && len(sections) > 0,
+	}, nil
+}
+
+const flowPageSize = 20
+
+// RecommendFlow fetches the batch of flow's dramas starting at position, as
+// web_pc's 猜你喜欢 does: /m-station/group/recommend, moving on by
+// nextPosition, or by the page size where the response leaves it out.
+func (c *Client) RecommendFlow(ctx context.Context, flow InfoFlow, position int) (FlowPage, error) {
+	q := url.Values{
+		"position":    {strconv.Itoa(max(0, position))},
+		"pageSize":    {strconv.Itoa(flowPageSize)},
+		"componentId": {flow.ComponentID},
+	}
+	if flow.Playlet {
+		q.Set("componentType", "PLAYLET_INFO_FLOW")
+	} else {
+		q.Set("onlyDrama", "true")
+	}
+	env, err := c.doAPI(ctx, http.MethodGet, "/m-station/group/recommend", q, nil, false, "")
+	if err != nil {
+		return FlowPage{}, err
+	}
+	var payload struct {
+		Content []struct {
+			RecommendType    string    `json:"recommendType"`
+			RecommendContent *rawDrama `json:"recommendContent"`
+		} `json:"content"`
+		NextPosition *int     `json:"nextPosition"`
+		End          flexBool `json:"end"`
+		HasMore      *bool    `json:"hasMore"`
+	}
+	if err := json.Unmarshal(env.Data, &payload); err != nil {
+		return FlowPage{}, fmt.Errorf("rr: parse recommend flow: %w", err)
+	}
+	var items []Drama
+	for _, it := range payload.Content {
+		if it.RecommendContent == nil || (it.RecommendType != "" && it.RecommendType != "DRAMA") {
+			continue
+		}
+		if d := it.RecommendContent.toDrama(); d.ID != "" && d.Title != "" {
+			items = append(items, d)
+		}
+	}
+	next := position + flowPageSize
+	if payload.NextPosition != nil {
+		next = *payload.NextPosition
+	}
+	return FlowPage{
+		Items:   items,
+		Next:    next,
+		HasMore: len(payload.Content) > 0 && !bool(payload.End) && (payload.HasMore == nil || *payload.HasMore) && next > position,
 	}, nil
 }
 
