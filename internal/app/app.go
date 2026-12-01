@@ -206,6 +206,13 @@ type page struct {
 	// verified, that it passed once: held back again, it is not asked again.
 	verifyPath string
 	verified   bool
+
+	// mixID and mixName are the series a 合集 page plays, its episodes in
+	// the panel beside the video rather than as a grid of covers.
+	mixID      string
+	mixName    string
+	mixPlays   int // how often the series has been watched, when Douyin says
+	mixUpdated int // how many episodes it has so far
 }
 
 // stageHUD tracks auto-hide state for the video stage overlays (controls,
@@ -1197,6 +1204,7 @@ type sheet struct {
 
 	words   []string // 大家都在搜, as Douyin sends them; empty when it sends none
 	asked   bool     // they have been asked for
+	mixPage *page    // the series the 合集 tab lists, where the video is an episode
 	v       dy.Video
 	rel     []dy.Video // the videos related to v, loaded once the tab shows
 	relNext dy.Pager[dy.Video]
@@ -1205,12 +1213,13 @@ type sheet struct {
 	relMsg  string
 }
 
-// sheetTab is which of the panel's tabs shows: the comments or the videos
-// related to the one playing.
+// sheetTab is which of the panel's tabs shows: the comments, the series the
+// video is an episode of, or the videos related to it.
 type sheetTab int8
 
 const (
 	tabComments sheetTab = iota
+	tabMix
 	tabRelated
 )
 
@@ -1259,6 +1268,16 @@ func (a *app) comments(s *slot) {
 	if !a.sheet.asked {
 		a.sheet.asked = true
 		a.askEveryone(a.sheet, s.v)
+	}
+	if !a.isTikTok() && a.sheet.mixPage == nil && s.v.Mix.ID != "" {
+		// A video that is an episode brings its series along, so that the
+		// 合集 tab is there to press without going through its chip first;
+		// the list itself is asked for when the tab is.
+		q := &page{mixID: s.v.Mix.ID, mixName: s.v.Mix.Name, mixPlays: s.v.Mix.Plays, mixUpdated: s.v.Mix.Updated}
+		if a.c != nil {
+			q.next = a.c.MixVideos(s.v.Mix.ID)
+		}
+		a.sheet.mixPage = q
 	}
 	if a.signedIn && !a.isTikTok() {
 		a.web.warm() // for the replies, which Douyin gives only the page, and the likes
@@ -1413,11 +1432,98 @@ func (a *app) playRelated(i int) {
 	a.open(p)
 }
 
-// openMix opens v's series, unless p is it already.
+// openMix plays v's series with its episodes beside the video, as Douyin's
+// side list, rather than opening another grid page. The page's list is the
+// series, so 连播 and the wheel move through the episodes.
 func (a *app) openMix(p *page, v dy.Video) {
-	if title := "合集：" + v.Mix.Name; p.title != title {
-		a.open(&page{title: title, next: a.c.MixVideos(v.Mix.ID), grid: true})
+	if v.Mix.ID == "" || a.c == nil {
+		return
 	}
+	if q := a.cur(); q != nil && q.mixID == v.Mix.ID {
+		a.showMix(q)
+		return
+	}
+	var from *slot
+	if p != nil && p.idx >= 0 && p.idx < len(p.list) && p.list[p.idx].v.ID == v.ID {
+		from = p.list[p.idx]
+	}
+	q := &page{title: "合集：" + v.Mix.Name, next: a.c.MixVideos(v.Mix.ID), mixID: v.Mix.ID, mixName: v.Mix.Name,
+		mixPlays: v.Mix.Plays, mixUpdated: v.Mix.Updated}
+	q.playing = true
+	if v.Mix.Episode > 0 {
+		q.idx = v.Mix.Episode - 1
+	}
+	a.open(q)
+	if len(q.list) == 0 && from != nil {
+		// The series is still coming: the episode on screen is the one we
+		// came from, whose comments and their count are here already.
+		a.mixSheet(q, from)
+		a.fill()
+		return
+	}
+	a.showMix(q)
+}
+
+// showMix opens the 合集 tab beside the video, its list the page's episodes.
+func (a *app) showMix(q *page) {
+	var s *slot
+	switch {
+	case q.idx >= 0 && q.idx < len(q.list):
+		s = q.list[q.idx]
+	case len(q.list) > 0:
+		s = q.list[0]
+	}
+	if s == nil {
+		return
+	}
+	a.mixSheet(q, s)
+	a.fill()
+}
+
+// mixSheet is the comments panel of an episode, opened on the 合集 tab: the
+// comments of the slot's own video, so that the tab counts what the video
+// counts rather than what the series list, which has no counts, says.
+func (a *app) mixSheet(q *page, s *slot) *sheet {
+	if s == nil {
+		return nil
+	}
+	a.comments(s) // the panel of that video, comments and all
+	sh := a.sheet
+	if sh == nil {
+		return nil
+	}
+	sh.mixPage = q
+	sh.setTab(tabMix) // opened onto the series, not the comments
+	return sh
+}
+
+// playMix plays episode i of q in place, with the 合集 list still beside it.
+func (a *app) playMix(q *page, i int) {
+	if q == nil || i < 0 || i >= len(q.list) {
+		return
+	}
+	q.idx, q.playing, a.paused = i, true, false
+	a.mixSheet(q, q.list[i])
+	a.fill()
+}
+
+// playEpisode plays episode i of the sheet's series: in place when the series
+// is the page playing, and otherwise by opening it here at that episode — the
+// tab can list a series the feed's video is only an episode of.
+func (a *app) playEpisode(sh *sheet, i int) {
+	q := sh.mixPage
+	if q == nil || i < 0 || i >= len(q.list) {
+		return
+	}
+	if a.cur() == q {
+		a.playMix(q, i)
+		return
+	}
+	p := &page{title: "合集：" + q.mixName, mixID: q.mixID, mixName: q.mixName,
+		mixPlays: q.mixPlays, mixUpdated: q.mixUpdated, next: q.next, list: q.list,
+		done: q.done || q.next == nil, playing: true, idx: i}
+	a.open(p)
+	a.showMix(p)
 }
 
 func (a *app) moreComments(sh *sheet) {

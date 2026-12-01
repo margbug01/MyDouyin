@@ -950,8 +950,38 @@ func TestLiveMixChip(t *testing.T) {
 	if err := tt.Click("合集：某合集"); err != nil {
 		t.Fatal(err)
 	}
-	if len(a.pages) != 2 || a.cur().title != "合集：某合集" || !a.cur().grid {
+	// the series opens beside the video, its episodes in the panel
+	if len(a.pages) != 2 || a.cur().title != "合集：某合集" || a.cur().grid {
 		t.Fatalf("after a click: %d pages %q", len(a.pages), a.cur().title)
+	}
+	if a.sheet == nil || a.sheet.tab != tabMix || a.sheet.mixPage != a.cur() {
+		t.Fatal("the series is not listed beside the video")
+	}
+}
+
+// The 合集 tab lists the series' episodes, the one playing marked, and a
+// press plays another in place with the list still beside the video.
+func TestMixTabList(t *testing.T) {
+	q := &page{title: "合集：某合集", mixID: "m1", mixName: "某合集", playing: true, done: true}
+	for i, d := range []string{"第一集", "第二集", "第三集"} {
+		q.list = append(q.list, &slot{v: dy.Video{ID: fmt.Sprint("e", i), Desc: d, Author: "甲", Comments: 5}})
+	}
+	q.idx = 1
+	a := withRoots(&app{pages: []*page{q}, sheet: &sheet{v: q.list[1].v, done: true, total: 5, mixPage: q}})
+	a.sheet.setTab(tabMix)
+	tt := newTester(a)
+	tt.Frame()
+	for _, want := range []string{"合集", "第1集 · 第一集", "第2集 · 第二集", "第3集 · 第三集"} {
+		if !tt.HasText(want) {
+			t.Fatalf("合集里没有 %q：%q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("第3集 · 第三集"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if q.idx != 2 || a.sheet == nil || a.sheet.tab != tabMix || a.sheet.mixPage != q {
+		t.Fatalf("点了第3集：idx %d，面板 %v", q.idx, a.sheet != nil)
 	}
 }
 
@@ -2461,5 +2491,59 @@ func TestEveryoneRow(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("大家都在搜：") { // the row belongs to the comments alone
 		t.Fatalf("the row shows over 相关推荐: %q", tt.Texts())
+	}
+}
+// A video that is an episode brings its series along: the 合集 tab is there
+// without going through its chip first, and a press on an episode opens the
+// series at it.
+func TestMixTabComesWithTheVideo(t *testing.T) {
+	p := stub("推荐", 1)
+	p.list[0].v.Mix = dy.Mix{ID: "m1", Name: "某合集", Episode: 2, Updated: 3, Plays: 15757000}
+	ready(t, p.list[0])
+	a := withRoots(&app{pages: []*page{p}, posted: make(chan func(), 16)})
+	a.comments(p.list[0])
+	if a.sheet == nil || a.sheet.mixPage == nil {
+		t.Fatal("合集视频没带上合集")
+	}
+	if a.sheet.tab != tabComments {
+		t.Fatal("打开侧栏就跳到了合集，评论不见了")
+	}
+	a.sheet.mixPage.next = func() ([]dy.Video, error) {
+		return []dy.Video{
+			{ID: "e1", Desc: "第一集", Author: "甲", Likes: 12},
+			{ID: "e2", Desc: "第二集", Author: "甲", Likes: 34},
+		}, nil
+	}
+	tt := newTester(a)
+	tt.Frame()
+	if !tt.HasText("合集") {
+		t.Fatalf("侧栏里没有合集标签：%q", tt.Texts())
+	}
+	if err := tt.Click("合集"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case fn := <-a.posted:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("合集没有回来")
+	}
+	settleTab(tt)
+	if len(a.sheet.mixPage.list) != 2 {
+		t.Fatalf("合集没载入：%d 集", len(a.sheet.mixPage.list))
+	}
+	for _, want := range []string{"合集 · 某合集", "1575.7万次播放 · 更新至第3集"} {
+		if !tt.HasText(want) {
+			t.Fatalf("合集头里没有 %q：%q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("第2集 · 第二集"); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		tt.Frame()
+	}
+	if q := a.cur(); q.mixID != "m1" || q.idx != 1 || a.sheet == nil || a.sheet.tab != tabMix {
+		t.Fatalf("点第2集：页 %q idx %d，面板 %v", q.title, q.idx, a.sheet != nil)
 	}
 }
