@@ -1187,7 +1187,9 @@ type sheet struct {
 	liking  map[string]bool    // the comments, by ID, whose like is on its way
 	draft   commentDraft       // the comment being composed at the bottom of the panel
 
-	related bool // the 相关推荐 tab shown rather than the comments
+	related bool     // the 相关推荐 tab shown rather than the comments
+	words   []string // 大家都在搜, as Douyin sends them; empty when it sends none
+	asked   bool     // they have been asked for
 	v       dy.Video
 	rel     []dy.Video // the videos related to v, loaded once the tab shows
 	relNext dy.Pager[dy.Video]
@@ -1226,9 +1228,33 @@ func (a *app) comments(s *slot) {
 	if len(a.sheet.items) == 0 && a.sheet.next != nil { // not fetched ahead, or that failed: again
 		a.moreComments(a.sheet)
 	}
+	if !a.sheet.asked {
+		a.sheet.asked = true
+		a.askEveryone(a.sheet, s.v)
+	}
 	if a.signedIn && !a.isTikTok() {
 		a.web.warm() // for the replies, which Douyin gives only the page, and the likes
 	}
+}
+
+// askEveryone asks Douyin for the words it labels 「大家都在搜」 on v, the row
+// above the comments: they come beside the comments rather than holding them
+// up, and a video Douyin sends none for simply has no row.
+func (a *app) askEveryone(sh *sheet, v dy.Video) {
+	if a.c == nil || v.ID == "" || a.isTikTok() {
+		return
+	}
+	go func() {
+		words, err := a.c.SuggestWords(v.ID)
+		if err != nil || len(words) == 0 {
+			return
+		}
+		a.post(func() {
+			if len(sh.words) == 0 {
+				sh.words = words
+			}
+		})
+	}()
 }
 
 func (a *app) followSheet(s *slot, related bool) {

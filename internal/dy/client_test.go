@@ -1,6 +1,7 @@
 package dy
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -823,5 +824,33 @@ func TestCommentsFallsBackToPageOnVerifyOrEmpty(t *testing.T) {
 	cs, err := c.Comments("v1")()
 	if err != nil || len(cs) != 1 || cs[0].Text != "页面评论" || len(w.scripts) != 1 {
 		t.Fatalf("comments fallback: cs=%+v err=%v scripts=%d", cs, err, len(w.scripts))
+	}
+}
+
+func TestSuggestWords(t *testing.T) {
+	body := `{"status_code":0,"aweme_detail":{"suggest_words":{"suggest_words":[
+		{"hint_text":"相关搜索","scene":"feed_bottom_rec","words":[{"word":"别的"}]},
+		{"hint_text":"大家都在搜：","scene":"comment_top_rec","words":[{"word":"纯音乐"},{"word":" Magnolia "},{"word":"纯音乐"},{"word":""}]}
+	]}}}`
+	c := &Client{http: &http.Client{Transport: funcRT(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(bytes.NewReader([]byte(body)))}, nil
+	})}, signer: sign.New(ua)}
+	c.login.Store(&login{cookie: "sessionid=s"})
+	words, err := c.SuggestWords("v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(words, []string{"纯音乐", "Magnolia"}) {
+		t.Fatalf("words = %q", words)
+	}
+
+	// a video Douyin sends none for has none to show, not a guess
+	empty := `{"status_code":0,"aweme_detail":{"suggest_words":{"suggest_words":[]}}}`
+	c2 := &Client{http: &http.Client{Transport: funcRT(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(bytes.NewReader([]byte(empty)))}, nil
+	})}, signer: sign.New(ua)}
+	c2.login.Store(&login{cookie: "sessionid=s"})
+	if words, err := c2.SuggestWords("v2"); err != nil || len(words) != 0 {
+		t.Fatalf("no words: %q, %v", words, err)
 	}
 }

@@ -2429,3 +2429,28 @@ func TestSmallWindowFillsWithVideo(t *testing.T) {
 		t.Fatal("taken out of 网页全屏 by hand, the small window went straight back in")
 	}
 }
+
+// 大家都在搜 shows the words Douyin sends for the video, above the comments
+// and only there: a video it sends none for has no row at all.
+func TestEveryoneRow(t *testing.T) {
+	feed := stub("推荐", 1)
+	ready(t, feed.list[0])
+	a := withRoots(&app{pages: []*page{feed}})
+	a.sheet = &sheet{done: true, total: 3, items: []dy.Comment{{Author: "甲", Text: "好"}}}
+	tt := newTester(a)
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("大家都在搜：") {
+		t.Fatalf("the row shows without words: %q", tt.Texts())
+	}
+	a.sheet.words = []string{"纯音乐"}
+	tt.Frame()
+	if !tt.HasText("大家都在搜：") || !tt.HasText("纯音乐") {
+		t.Fatalf("the row is missing its words: %q", tt.Texts())
+	}
+	a.sheet.related = true
+	tt.Frame()
+	if tt.HasText("大家都在搜：") { // the row belongs to the comments alone
+		t.Fatalf("the row shows over 相关推荐: %q", tt.Texts())
+	}
+}

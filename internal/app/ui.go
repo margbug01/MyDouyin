@@ -2509,6 +2509,7 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 			})
 			return
 		}
+		a.everyoneRow(c, sh, panelW)
 		sh.rows = sh.rows[:0]
 		for i, cm := range sh.items {
 			sh.rows = append(sh.rows, commentRow{kind: rowComment, ci: i})
@@ -2884,6 +2885,28 @@ func (a *app) relatedList(c *ui.Context, sh *sheet, panelW float32) {
 			}
 		})
 	})
+}
+
+// everyoneRow is Douyin's 「大家都在搜」 above the comments: the words Douyin
+// itself sends for the video (dy.SuggestWords), a press away from their
+// results. Douyin sends none for some videos, and then there is no row at
+// all rather than one filled with a guess.
+func (a *app) everyoneRow(c *ui.Context, sh *sheet, panelW float32) {
+	if len(sh.words) == 0 {
+		return
+	}
+	word := sh.words[0]
+	b := ui.ButtonBase(c.Key("everyone")).Width(panelW-2*cmPadX).Height(30).Margin(0, cmPadX, 8, cmPadX).PaddingX(10).Radius(7).
+		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Cursor(ui.CursorPointer).Label("大家都在搜：" + word)
+	b.Background(b.AnimateColor("bg", onOff(b.Hovered(), pal.press, pal.hover), ui.Animation{Duration: 120 * time.Millisecond}))
+	b.Children(func() {
+		ui.Text(c, "大家都在搜：").FontSize(12.5).TextColor(pal.muted).SingleLine()
+		ui.Text(c, word).FontSize(12.5).TextColor(ui.Hex("#f9cc66")).SingleLine().Shrink(1).MinWidth(0)
+		ui.Icon(c, iconSearch).Size(12, 12).TextColor(pal.faint).Margin(0, 0, 0, 4)
+	})
+	if b.Clicked() {
+		a.search(word)
+	}
 }
 
 // sideRow is a video in a player's side panel, panelW wide, as bilibili.com
