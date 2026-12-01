@@ -334,11 +334,17 @@ type app struct {
 	theater     bool    // 网页全屏: the video fills the window, the dock and bars away
 	topLeftEnd  float32 // the top bar's left group's right edge, as laid out last (searchField)
 	topRightX   float32 // the top-right buttons' left edge, as laid out last
-	autoTheater bool    // 网页全屏 came on as the window shrank, and goes as it grows (syncMinSize)
-	wasSmall    bool    // the window was smaller than the regular layout needs, as last laid out
-	regularSize [2]int  // the window's size as the regular layout last had it
-	minSize     [2]int  // the least size last given the window
-	qualityOpen bool    // the bar's menus
+
+	// The account card (orbit.go): where its box was laid out last, so that
+	// the pointer crossing from the picture into it keeps it open, and
+	// whether a press has put it away until the pointer leaves the picture.
+	accountRect ui.Rect
+	accountMute bool
+	autoTheater bool   // 网页全屏 came on as the window shrank, and goes as it grows (syncMinSize)
+	wasSmall    bool   // the window was smaller than the regular layout needs, as last laid out
+	regularSize [2]int // the window's size as the regular layout last had it
+	minSize     [2]int // the least size last given the window
+	qualityOpen bool   // the bar's menus
 	speedOpen   bool
 	volumeOpen  bool
 	pip         *mygo.Window // 小窗, which shows the current video over other windows
@@ -1206,20 +1212,32 @@ type sheet struct {
 	asked   bool     // they have been asked for
 	mixPage *page    // the series the 合集 tab lists, where the video is an episode
 	v       dy.Video
-	rel     []dy.Video // the videos related to v, loaded once the tab shows
-	relNext dy.Pager[dy.Video]
-	relBusy bool
-	relDone bool
-	relMsg  string
+
+	// TA的作品: the author of v and what they have posted, loaded once the
+	// tab shows. The list is kept so that coming back costs nothing.
+	works     []dy.Video
+	worksNext dy.Pager[dy.Video]
+	worksBusy bool
+	worksDone bool
+	worksMsg  string
+	worksUser *dy.User       // the author's profile: 粉丝 and 获赞 for the header
+	worksAsk  bool           // the profile has been asked for
+	worksScr  ui.ScrollState // where the grid is scrolled to: its end asks for the next page
+	rel       []dy.Video     // the videos related to v, loaded once the tab shows
+	relNext   dy.Pager[dy.Video]
+	relBusy   bool
+	relDone   bool
+	relMsg    string
 }
 
 // sheetTab is which of the panel's tabs shows: the comments, the series the
-// video is an episode of, or the videos related to it.
+// video is an episode of, the author's works, or the videos related to it.
 type sheetTab int8
 
 const (
 	tabComments sheetTab = iota
 	tabMix
+	tabWorks
 	tabRelated
 )
 
@@ -1311,8 +1329,15 @@ func (a *app) followSheet(s *slot, tab sheetTab) {
 	}
 	a.comments(s)
 	a.sheet.setTab(tab)
-	if tab == tabRelated && len(a.sheet.rel) == 0 && a.c != nil {
-		a.moreRelated()
+	switch tab {
+	case tabRelated:
+		if len(a.sheet.rel) == 0 && a.c != nil {
+			a.moreRelated()
+		}
+	case tabWorks:
+		if len(a.sheet.works) == 0 {
+			a.loadWorks(a.sheet)
+		}
 	}
 }
 
@@ -1505,6 +1530,87 @@ func (a *app) playMix(q *page, i int) {
 	q.idx, q.playing, a.paused = i, true, false
 	a.mixSheet(q, q.list[i])
 	a.fill()
+}
+
+// loadWorks asks for the author of the sheet's video: their profile for the
+// header's counts, and the first page of what they posted for the grid.
+// Both are asked once; the grid asks for the page after as it is scrolled
+// near its end.
+func (a *app) loadWorks(sh *sheet) {
+	if sh == nil || sh.worksBusy || sh.worksDone {
+		return
+	}
+	if sh.v.AuthorID == "" || (a.c == nil && sh.worksNext == nil) {
+		sh.worksDone, sh.worksMsg = true, "没有这位作者的信息"
+		return
+	}
+	if sh.worksNext == nil {
+		sh.worksNext = a.c.Posts(sh.v.AuthorID)
+	}
+	uid := sh.v.AuthorID
+	if !sh.worksAsk && a.c != nil {
+		sh.worksAsk = true
+		go func() {
+			if u, err := a.c.Profile(uid); err == nil {
+				a.post(func() { sh.worksUser = &u })
+			}
+		}()
+	}
+	sh.worksBusy = true
+	next := sh.worksNext
+	go func() {
+		vs, err := next()
+		a.post(func() {
+			sh.worksBusy = false
+			if err != nil {
+				sh.worksMsg = err.Error()
+				return
+			}
+			sh.worksMsg = ""
+			have := make(map[string]bool, len(sh.works))
+			for _, v := range sh.works {
+				have[v.ID] = true
+			}
+			added := 0
+			for _, v := range vs {
+				if v.ID != "" && have[v.ID] {
+					continue
+				}
+				have[v.ID] = true
+				sh.works = append(sh.works, v)
+				added++
+			}
+			sh.worksDone = added == 0
+		})
+	}()
+}
+
+// playWork plays the author's video i, in a page of their works, which goes
+// on with more of them as it nears their end. The panel stays open beside
+// it: its works come over to the new video's sheet as they are, so that
+// nothing closes under the press that played the one in the grid.
+func (a *app) playWork(sh *sheet, i int) {
+	if sh == nil || i < 0 || i >= len(sh.works) {
+		return
+	}
+	p := &page{title: "@" + sh.works[i].Author + " 的作品", authorID: sh.v.AuthorID,
+		next: sh.worksNext, done: sh.worksDone || sh.worksNext == nil}
+	for _, v := range sh.works {
+		p.list = append(p.list, &slot{v: v})
+	}
+	p.idx = i
+	a.open(p) // opening a page lets the panel of the one before go
+	s := p.list[i]
+	a.comments(s)
+	ns := a.sheet
+	ns.setTab(tabWorks)
+	switch {
+	case len(sh.works) > 0: // the same author's works, already here
+		ns.works, ns.worksNext, ns.worksDone = sh.works, sh.worksNext, sh.worksDone
+		ns.worksUser, ns.worksAsk = sh.worksUser, sh.worksAsk
+	default:
+		a.loadWorks(ns)
+	}
 }
 
 // playEpisode plays episode i of the sheet's series: in place when the series

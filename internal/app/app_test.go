@@ -2493,6 +2493,151 @@ func TestEveryoneRow(t *testing.T) {
 		t.Fatalf("the row shows over 相关推荐: %q", tt.Texts())
 	}
 }
+
+// TA的作品 shows the author's numbers and a grid of what they posted: a
+// press plays one, the panel staying open beside it, and the name leads to
+// the author's own page.
+func TestWorksTab(t *testing.T) {
+	p := stub("推荐", 1)
+	ready(t, p.list[0])
+	p.list[0].v.AuthorID, p.list[0].v.Author = "auth1", "油条^"
+	a := withRoots(&app{pages: []*page{p}})
+	a.me = dy.User{ID: "me"}
+	a.signedIn = true
+	a.sheet = &sheet{done: true, total: 12, v: p.list[0].v, items: []dy.Comment{{Author: "甲", Text: "好"}}}
+	a.sheet.works = []dy.Video{{ID: "w1", Author: "油条^", Desc: "第一", Likes: 1197}, {ID: "w2", Author: "油条^", Desc: "第二", Likes: 95000}}
+	a.sheet.worksDone = true
+	a.sheet.worksUser = &dy.User{Name: "油条^", Followers: 407000, Liked: 26457000}
+	a.sheet.setTab(tabWorks)
+	tt := newTester(a)
+	tt.Frame()
+	settleTab(tt)
+	for _, want := range []string{"TA的作品", "@油条^", "40.7万粉丝 · 2645.7万获赞", "1197", "9.5万"} {
+		if !tt.HasText(want) {
+			t.Fatalf("TA的作品里没有 %q：%q", want, tt.Texts())
+		}
+	}
+	var who string
+	a.openAuthorFn = func(_ *page, name, id string) { who = name + "/" + id }
+	if err := tt.Click("查看 油条^ 主页"); err != nil {
+		t.Fatal(err)
+	}
+	if who != "油条^/auth1" {
+		t.Fatalf("点名字没进主页：%q", who)
+	}
+	if err := tt.Click("第二"); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		tt.Frame()
+	}
+	if q := a.cur(); len(q.list) != 2 || q.list[q.idx].v.ID != "w2" {
+		t.Fatalf("点了作品没播它：%q，%d 条", q.title, len(q.list))
+	}
+	if a.sheet == nil || a.sheet.tab != tabWorks || a.sheet.v.ID != "w2" {
+		t.Fatal("点了作品侧栏没了")
+	}
+	if len(a.sheet.works) != 2 || a.sheet.worksUser == nil {
+		t.Fatalf("侧栏的作品没有留下：%d 条", len(a.sheet.works))
+	}
+}
+
+// TA的作品 fills itself as it is scrolled: coming near the end of the grid
+// asks for the page after it without a press.
+func TestWorksLoadOnScroll(t *testing.T) {
+	p := stub("推荐", 1)
+	ready(t, p.list[0])
+	p.list[0].v.AuthorID, p.list[0].v.Author = "auth1", "油条^"
+	a := withRoots(&app{pages: []*page{p}, posted: make(chan func(), 8)})
+	a.me = dy.User{ID: "me"}
+	a.signedIn = true
+	a.sheet = &sheet{done: true, total: 3, v: p.list[0].v, worksUser: &dy.User{Name: "油条^", Followers: 10}}
+	for i := range 30 {
+		a.sheet.works = append(a.sheet.works, dy.Video{ID: fmt.Sprint("w", i), Author: "油条^", Desc: fmt.Sprint("第 ", i)})
+	}
+	pages := 0
+	a.sheet.worksNext = func() ([]dy.Video, error) {
+		pages++
+		return []dy.Video{{ID: "extra", Author: "油条^", Desc: "更早的"}}, nil
+	}
+	a.sheet.setTab(tabWorks)
+	tt := newTester(a)
+	tt.Frame()
+	settleTab(tt)
+	if pages != 0 {
+		t.Fatalf("还没滚到底就要了 %d 页", pages)
+	}
+	a.sheet.worksScr.Y = a.sheet.worksScr.MaxY
+	tt.Frame()
+	select {
+	case fn := <-a.posted:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("下一页没有回来")
+	}
+	tt.Frame()
+	if pages == 0 {
+		t.Fatal("滚到底没有要下一页")
+	}
+	if len(a.sheet.works) != 31 {
+		t.Fatalf("下一页没进来：%d 条", len(a.sheet.works))
+	}
+}
+
+// Hovering the account in the top bar fades a card in under it with who is
+// signed in and the lists they keep; leaving it fades the card out again,
+// and a press on one of its lists opens that list.
+func TestAccountCard(t *testing.T) {
+	p := stub("推荐", 1)
+	ready(t, p.list[0])
+	a := withRoots(&app{pages: []*page{p}})
+	a.me = dy.User{ID: "me", Name: "我", Signature: "签名", Followers: 12, Following: 3, Liked: 45}
+	a.signedIn = true
+	a.mine = map[string]*page{}
+	for _, n := range mineTabs {
+		a.mine[n] = stub(n, 1)
+		a.mine[n].grid = true
+	}
+	tt := newTester(a)
+	tt.Frame()
+	r, ok := tt.Find("我")
+	if !ok {
+		t.Fatalf("no account in the top bar: %q", tt.Texts())
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	for range 10 {
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+	}
+	if !tt.HasText("退出登录") || !tt.HasText("我的喜欢") {
+		t.Fatalf("the card did not open: %q", tt.Texts())
+	}
+	// leaving it fades it out
+	tt.Move(300, 500)
+	for range 12 {
+		tt.Advance(60 * time.Millisecond)
+		tt.Frame()
+	}
+	if tt.HasText("退出登录") {
+		t.Fatalf("the card did not close: %q", tt.Texts())
+	}
+	// a press on 收藏 opens that list, the card going with it
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	for range 10 {
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+	}
+	if err := tt.Click("我的收藏"); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		tt.Frame()
+	}
+	if a.cur() != a.mine["收藏"] {
+		t.Fatalf("press on 我的收藏 opened %q", a.cur().title)
+	}
+}
+
 // A video that is an episode brings its series along: the 合集 tab is there
 // without going through its chip first, and a press on an episode opens the
 // series at it.

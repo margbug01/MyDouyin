@@ -1135,6 +1135,8 @@ type profile struct {
 	Following    int  `json:"following_count"`
 	Followers    int  `json:"follower_count"`
 	Liked        int  `json:"total_favorited"`
+	Works        int  `json:"aweme_count"`
+	Saves        int  `json:"favoriting_count"`
 	UID          string
 	UniqueID     string `json:"unique_id"`
 	ShortID      string `json:"short_id"`
@@ -1147,7 +1149,7 @@ func (p profile) user() User {
 	if handle == "" {
 		handle = p.ShortID
 	}
-	return User{ID: p.SecUID, Name: p.Nickname, Signature: p.Signature, Avatar: p.Avatar.first(),
+	return User{ID: p.SecUID, Name: p.Nickname, Signature: p.Signature, Avatar: p.Avatar.first(), Works: p.Works, Saves: p.Saves,
 		Following: p.Following, Followers: p.Followers, Liked: p.Liked, UID: p.UID,
 		Handle: handle, Place: strings.TrimPrefix(p.Place, "IP属地："), FollowStatus: p.FollowStatus}
 }
@@ -1185,6 +1187,7 @@ type User struct {
 	Avatar              string // the picture's address
 
 	Following, Followers, Liked int    // the counts of a profile, which Self and Profile fill in
+	Works, Saves                int    // its videos and its 收藏, which the same fill in
 	UID                         string // the numeric ID, which Self and Profile fill in
 	Handle, Place               string // 抖音号 and IP属地, which Profile fills in
 	FollowStatus                int    // 0: not following, 1: following, 2: mutual
@@ -1194,26 +1197,15 @@ type User struct {
 func (c *Client) Self() (User, error) {
 	var r struct {
 		status
-		User struct {
-			SecUID    string `json:"sec_uid"`
-			Nickname  string
-			Signature string
-			Avatar    addr `json:"avatar_thumb"`
-			Following int  `json:"following_count"`
-			Followers int  `json:"follower_count"`
-			Liked     int  `json:"total_favorited"`
-			UID       string
-		}
+		User profile // the same profile another account's is read from
 	}
 	if err := c.getJSON("/aweme/v1/web/user/profile/self/", "", &r); err != nil {
 		return User{}, err
 	}
-	u := r.User
-	if u.SecUID == "" {
+	if r.User.SecUID == "" {
 		return User{}, ErrNeedLogin
 	}
-	return User{ID: u.SecUID, Name: u.Nickname, Signature: u.Signature, Avatar: u.Avatar.first(),
-		Following: u.Following, Followers: u.Followers, Liked: u.Liked, UID: u.UID}, nil
+	return r.User.user(), nil
 }
 
 // Following pages through the accounts secUID follows.

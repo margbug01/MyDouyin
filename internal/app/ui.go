@@ -2475,9 +2475,9 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 	})
 }
 
-// commentTabs is the panel's tabs — the comments and the related videos —
-// the one showing in bold under a bar that slides to whichever is asked
-// for, rather than each lighting its own.
+// commentTabs is the panel's tabs — the comments, the series, the author's
+// works, the related videos — the one showing in bold under a bar that
+// slides to whichever is asked for, rather than each lighting its own.
 func (a *app) commentTabs(c *ui.Context, sh *sheet) {
 	const padL, padB = 16, 6
 	row := ui.Row(c.Key("comments-tabs")).Padding(10, 8, padB, padL).Gap(18).AlignItems(ui.Center)
@@ -2511,6 +2511,9 @@ func (a *app) commentTabs(c *ui.Context, sh *sheet) {
 		if sh.mixPage != nil {
 			tab(tabMix, "合集")
 		}
+		if !a.isTikTok() && sh.v.AuthorID != "" {
+			tab(tabWorks, "TA的作品")
+		}
 		if !a.isTikTok() {
 			tab(tabRelated, "相关推荐")
 		}
@@ -2540,6 +2543,11 @@ func (a *app) commentTab(sh *sheet, t sheetTab) {
 		sh.draft.emojiOpen = false
 		if q := sh.mixPage; q != nil && len(q.list) == 0 && q.next != nil && !q.fetching {
 			a.more(q) // the series a video brought along: its episodes are asked for now
+		}
+	case tabWorks:
+		sh.draft.emojiOpen = false
+		if len(sh.works) == 0 {
+			a.loadWorks(sh)
 		}
 	case tabRelated:
 		sh.draft.emojiOpen = false
@@ -2575,6 +2583,10 @@ func (a *app) commentTabBody(c *ui.Context, sh *sheet, panelW float32) {
 				listFoot(c)
 				a.relatedList(c, sh, panelW)
 			})
+			return
+		}
+		if sh.tab == tabWorks {
+			a.worksTab(c, sh, panelW)
 			return
 		}
 		a.everyoneRow(c, sh, panelW)
@@ -3000,6 +3012,143 @@ func (a *app) mixList(c *ui.Context, sh *sheet, panelW float32) {
 	})
 }
 
+// worksTab is TA的作品: the author of the video, their numbers, a press to
+// follow them, and a grid of what they posted, each cell a press away from
+// playing it. The grid asks for the page after it as it is scrolled near
+// its end, so that it goes on filling without a press.
+func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
+	const pad, gap = 12, 4
+	ui.Scroll(c.Key("works-tab")).Grow(1).TrackScroll(&sh.worksScr).Children(func() {
+		a.worksHead(c, sh, pad)
+		cw := (panelW - 2*pad - 2*gap) / 3
+		ch := cw * 4 / 3
+		cur := sh.v.ID
+		for i := 0; i < len(sh.works); i += 3 {
+			ui.Row(c).Padding(0, pad).Gap(gap).Children(func() {
+				for j := i; j < i+3 && j < len(sh.works); j++ {
+					a.workCell(c, sh, j, cw, ch, sh.works[j].ID == cur)
+				}
+			})
+		}
+		st := &sh.worksScr
+		if !sh.worksDone && !sh.worksBusy && sh.worksMsg == "" && len(sh.works) > 0 &&
+			st.MaxY > 0 && st.Y >= st.MaxY-worksLoadNear {
+			a.loadWorks(sh)
+		}
+		ui.Row(c).Padding(12, pad, 12+listFade, pad).Justify(ui.Center).Children(func() {
+			switch {
+			case sh.worksBusy:
+				ui.Text(c, "载入中…").FontSize(12).TextColor(pal.faint)
+			case sh.worksMsg != "":
+				ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, sh.worksMsg).FontSize(12).TextColor(pal.faint)
+					if ui.Button(c.Key("works-retry"), "重试").Clicked() {
+						sh.worksMsg = ""
+						a.loadWorks(sh)
+					}
+				})
+			case len(sh.works) == 0:
+				ui.Text(c, "TA 还没有公开作品").FontSize(12).TextColor(pal.faint)
+			}
+		})
+	})
+}
+
+// worksLoadNear is how close to the end of TA的作品 the scroll may come
+// before the page after it is asked for.
+const worksLoadNear = 240
+
+// worksHead is the author's line atop TA的作品: who they are — a press away
+// from their own page — how many follow them and how many have liked what
+// they posted, and the press that follows them.
+func (a *app) worksHead(c *ui.Context, sh *sheet, pad float32) {
+	u := sh.worksUser
+	ui.Row(c).Padding(12, pad, 10, pad).Gap(10).AlignItems(ui.Center).Children(func() {
+		a.avatar(c, pal, sh.v.Avatar, sh.v.Author, 40)
+		name := ui.ButtonBase(c.Key("works-who")).Column().Gap(4).Grow(1).Shrink(1).MinWidth(0).
+			AlignItems(ui.Start).FocusRing(false).Label("查看 " + sh.v.Author + " 主页").Cursor(ui.CursorPointer)
+		name.Children(func() {
+			ui.Text(c, "@"+sh.v.Author).FontSize(14.5).FontWeight(600).SingleLine().TruncateStart().
+				TextColor(name.AnimateColor("who-fg", onOff(name.Hovered(), pal.accent, pal.strong),
+					ui.Animation{Duration: 120 * time.Millisecond}))
+			stats := ""
+			switch {
+			case u != nil && u.Followers > 0:
+				stats = count(u.Followers) + "粉丝"
+				if u.Liked > 0 {
+					stats += " · " + count(u.Liked) + "获赞"
+				}
+			case sh.worksBusy:
+				stats = "载入中…"
+			}
+			if stats != "" {
+				ui.Text(c, stats).FontSize(12).TextColor(pal.faint).SingleLine()
+			}
+		})
+		if name.Clicked() {
+			a.openAuthor(a.cur(), sh.v.Author, sh.v.AuthorID)
+		}
+		if sh.v.AuthorID == "" || sh.v.AuthorID == a.me.ID {
+			return
+		}
+		status := a.followStatus(sh.v.AuthorID, sh.v.AuthorFollow)
+		followed := status > 0
+		b := ui.ButtonBase(c.Key("works-follow")).Height(30).Width(76).Radius(8).Center().FocusRing(false).
+			Label(onOff(followed, "取消关注", "关注")).Cursor(ui.CursorPointer)
+		if followed {
+			b.Background(pal.press).Children(func() {
+				ui.Text(c, "已关注").FontSize(13).FontWeight(600).TextColor(pal.muted)
+			})
+		} else {
+			bg := pal.accent
+			if b.Hovered() {
+				bg = pal.accent.Alpha(0.86)
+			}
+			b.Background(bg).Children(func() {
+				ui.Text(c, "关注").FontSize(13).FontWeight(600).TextColor(white)
+			})
+		}
+		if a.followBusy[sh.v.AuthorID] {
+			b.Opacity(0.55)
+		} else if b.Clicked() {
+			a.toggleFollow(sh.v.AuthorID, sh.v.AuthorUID, sh.v.Author, sh.v.AuthorFollow)
+		}
+	})
+}
+
+// workCell is one video of the author's: its cover, how many have liked it,
+// and a mark on the one playing now.
+func (a *app) workCell(c *ui.Context, sh *sheet, i int, w, h float32, playing bool) {
+	v := sh.works[i]
+	b := ui.ButtonBase(c.Key("work:" + v.ID)).Width(w).Height(h).Radius(6).Clip().FocusRing(false).
+		Cursor(ui.CursorPointer).Label(v.Desc)
+	b.Background(pal.press)
+	b.Children(func() {
+		if bmp := a.img.getSized(v.Cover, thumbEdge); bmp != nil {
+			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
+		} else if b.Hovered() {
+			a.img.get(v.Cover)
+		}
+		// the shade that keeps the count readable over any cover
+		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(34).Background(ui.RGBA(0, 0, 0, 0.28))
+		ui.Row(c).Absolute().Left(6).Bottom(5).Gap(2).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, iconHeartFill).Size(11, 11).TextColor(ui.RGBA(255, 255, 255, 0.92))
+			ui.Text(c, count(v.Likes)).FontSize(11.5).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.92)).SingleLine()
+		})
+		if playing {
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(0, 0, 0, 0.42)).
+				Center().Children(func() {
+				ui.Text(c, "播放中").FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+			})
+		} else if b.Hovered() {
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(0, 0, 0, 0.18))
+		}
+	})
+	if b.Clicked() {
+		a.playWork(sh, i)
+	}
+}
+
 // relatedList is the 相关推荐 tab: the videos Douyin relates to the one
 // playing, in rows as B 站's (sideRow) in a panel panelW wide, each of which
 // plays it.
@@ -3396,6 +3545,7 @@ var (
 	iconHeart       = strokeIcon(heartPath)
 	iconStar        = fillIcon(starPath)
 	iconSearch      = strokeIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>`)
+	iconLogout      = strokeIcon(`<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>`)
 	iconGrid        = strokeIcon(`<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>`)
 	iconSpark       = strokeIcon(`<path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/><path d="m6 6 2.5 2.5"/><path d="m15.5 15.5 2.5 2.5"/><path d="m6 18 2.5-2.5"/><path d="m15.5 8.5 2.5-2.5"/>`)
 	iconBack        = strokeIcon(`<path d="m15 18-6-6 6-6"/>`)
