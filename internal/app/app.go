@@ -1187,7 +1187,14 @@ type sheet struct {
 	liking  map[string]bool    // the comments, by ID, whose like is on its way
 	draft   commentDraft       // the comment being composed at the bottom of the panel
 
-	related bool     // the 相关推荐 tab shown rather than the comments
+	// tab is the one showing, pending the one asked for while it fades out
+	// and fades the other in: the two never cut from under the pointer.
+	// tabX and tabW are where its mark was laid out last.
+	tab     sheetTab
+	pending sheetTab
+	tabX    float32
+	tabW    float32
+
 	words   []string // 大家都在搜, as Douyin sends them; empty when it sends none
 	asked   bool     // they have been asked for
 	v       dy.Video
@@ -1196,6 +1203,27 @@ type sheet struct {
 	relBusy bool
 	relDone bool
 	relMsg  string
+}
+
+// sheetTab is which of the panel's tabs shows: the comments or the videos
+// related to the one playing.
+type sheetTab int8
+
+const (
+	tabComments sheetTab = iota
+	tabRelated
+)
+
+// show asks for t: it takes the panel over once the tab showing has faded
+// out, so that the two dissolve into one another rather than cut.
+func (sh *sheet) show(t sheetTab) {
+	sh.pending = t
+}
+
+// setTab puts t in place at once, without the dissolve: for opening
+// straight into one.
+func (sh *sheet) setTab(t sheetTab) {
+	sh.tab, sh.pending = t, t
 }
 
 // thread is a comment's replies, shown under it while open, loaded a page
@@ -1257,14 +1285,14 @@ func (a *app) askEveryone(sh *sheet, v dy.Video) {
 	}()
 }
 
-func (a *app) followSheet(s *slot, related bool) {
+func (a *app) followSheet(s *slot, tab sheetTab) {
 	if s == nil || s.v.Live != nil {
 		a.sheet = nil
 		return
 	}
 	a.comments(s)
-	a.sheet.related = related
-	if related && len(a.sheet.rel) == 0 && a.c != nil {
+	a.sheet.setTab(tab)
+	if tab == tabRelated && len(a.sheet.rel) == 0 && a.c != nil {
 		a.moreRelated()
 	}
 }
@@ -2631,7 +2659,10 @@ func (a *app) step(d int) {
 		return
 	}
 	a.lastNav = now
-	keepSheet, relatedTab := a.sheet != nil, a.sheet != nil && a.sheet.related
+	keepSheet, keepTab := a.sheet != nil, tabComments
+	if keepSheet {
+		keepTab = a.sheet.tab
+	}
 	if p.idx < len(p.list) { // past the end, 载入中… shows: nothing slides away
 		a.slides++
 		a.slide = &slide{n: a.slides, from: p.list[p.idx].v.Poster, to: p.list[i], dir: d}
@@ -2641,7 +2672,7 @@ func (a *app) step(d int) {
 		p.from.emptyBatches = 0
 	}
 	if keepSheet {
-		a.followSheet(p.list[i], relatedTab)
+		a.followSheet(p.list[i], keepTab)
 	} else {
 		a.sheet = nil
 	}

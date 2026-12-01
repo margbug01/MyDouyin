@@ -344,16 +344,16 @@ func TestStepFollowsCommentsDrawer(t *testing.T) {
 		t.Fatalf("step to v1: idx=%d reused=%v prevReleased=%v", p.idx, a.sheet == prefetched, p.list[0].comments == nil)
 	}
 
-	a.sheet.related = true
+	a.sheet.setTab(tabRelated)
 	a.lastNav = time.Time{}
 	a.step(1)
-	if p.idx != 2 || a.sheet == nil || a.sheet.v.ID != "v2" || !a.sheet.related || p.list[1].comments != nil {
+	if p.idx != 2 || a.sheet == nil || a.sheet.v.ID != "v2" || a.sheet.tab != tabRelated || p.list[1].comments != nil {
 		t.Fatalf("step to v2 with related tab: idx=%d sheet=%+v prevReleased=%v", p.idx, a.sheet, p.list[1].comments == nil)
 	}
 
 	a.lastNav = time.Time{}
 	a.step(-1)
-	if p.idx != 1 || a.sheet == nil || a.sheet.v.ID != "v1" || !a.sheet.related || p.list[2].comments != nil {
+	if p.idx != 1 || a.sheet == nil || a.sheet.v.ID != "v1" || a.sheet.tab != tabRelated || p.list[2].comments != nil {
 		t.Fatalf("step back to v1: idx=%d sheet=%+v prevReleased=%v", p.idx, a.sheet, p.list[2].comments == nil)
 	}
 
@@ -899,6 +899,15 @@ func TestDMs(t *testing.T) {
 	}
 }
 
+// settleTab runs the clock on until the panel's tabs have finished
+// dissolving: the one showing fades out before the next is laid out.
+func settleTab(tt *ui.Tester) {
+	for range 8 {
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+	}
+}
+
 // The comments' 相关推荐 tab lists the related videos; one clicked plays in
 // a page of them, at its place, the list loaded with it.
 func TestRelatedTab(t *testing.T) {
@@ -913,7 +922,7 @@ func TestRelatedTab(t *testing.T) {
 	if err := tt.Click("相关推荐"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
+	settleTab(tt)
 	if !tt.HasText("相关一") || !tt.HasText("相关二") {
 		t.Fatalf("tab shows %q", tt.Texts())
 	}
@@ -2448,7 +2457,7 @@ func TestEveryoneRow(t *testing.T) {
 	if !tt.HasText("大家都在搜：") || !tt.HasText("纯音乐") {
 		t.Fatalf("the row is missing its words: %q", tt.Texts())
 	}
-	a.sheet.related = true
+	a.sheet.setTab(tabRelated)
 	tt.Frame()
 	if tt.HasText("大家都在搜：") { // the row belongs to the comments alone
 		t.Fatalf("the row shows over 相关推荐: %q", tt.Texts())

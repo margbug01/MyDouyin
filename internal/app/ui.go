@@ -103,7 +103,7 @@ func (a *app) view(c *ui.Context) {
 	defer a.saveSettings()
 
 	liveInputFocused := a.isShortVideo() && a.liveChat != nil && c.Focused(a.liveChat.input)
-	commentInputFocused := a.isShortVideo() && a.sheet != nil && !a.sheet.related && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
+	commentInputFocused := a.isShortVideo() && a.sheet != nil && a.sheet.tab == tabComments && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
 	settingsInputFocused := c.Focused(a.hgSignerURLBox) || c.Focused(a.hgSignerTokenBox) || c.Focused(a.dmBlockBox)
 	hgSearchFocused := a.mode == modeHongguo && a.hg != nil && c.Focused(a.hg.searchBox)
 	biliSearchFocused := a.mode == modeBili && a.bili != nil && c.Focused(a.bili.searchBox)
@@ -2469,40 +2469,93 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 	winW, _ := c.Size()
 	panelW := sideW(winW)
 	ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised).Children(func() {
-		ui.Row(c).Padding(10, 8, 6, 16).Gap(18).AlignItems(ui.Center).Children(func() {
-			tab := func(label string, on bool) bool {
-				b := ui.ButtonBase(c.Key(label)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(label)
-				b.Children(func() {
-					color, weight := pal.muted, 500
-					if on {
-						color, weight = pal.strong, 700
-					}
-					ui.Text(c, label).FontSize(14).FontWeight(weight).TextColor(color)
-					bar := ui.Box(c).Width(14).Height(2).Radius(1)
-					if on {
-						bar.Background(pal.accent)
-					}
-				})
-				return b.Clicked()
-			}
-			if tab("评论 "+count(sh.total), !sh.related) {
-				sh.related = false
-			}
-			if !a.isTikTok() {
-				if tab("相关推荐", sh.related) {
-					sh.related = true
-					sh.draft.emojiOpen = false
-					if len(sh.rel) == 0 {
-						a.moreRelated()
-					}
+		a.commentTabs(c, sh)
+		a.commentTabBody(c, sh, panelW)
+		a.commentComposer(c, sh)
+	})
+}
+
+// commentTabs is the panel's tabs — the comments and the related videos —
+// the one showing in bold under a bar that slides to whichever is asked
+// for, rather than each lighting its own.
+func (a *app) commentTabs(c *ui.Context, sh *sheet) {
+	const padL, padB = 16, 6
+	row := ui.Row(c.Key("comments-tabs")).Padding(10, 8, padB, padL).Gap(18).AlignItems(ui.Center)
+	row.Children(func() {
+		tab := func(t sheetTab, label string) {
+			on := t == sh.tab
+			b := ui.ButtonBase(c.Key("ctab:" + label)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).
+				Label(label).Cursor(ui.CursorPointer)
+			b.Children(func() {
+				color, weight := pal.muted, 500
+				switch {
+				case on:
+					color, weight = pal.strong, 700
+				case b.Hovered():
+					color = pal.text
 				}
+				ui.Text(c, label).FontSize(14).FontWeight(weight).TextColor(color)
+				ui.Box(c).Width(14).Height(2) // the bar's place, which the row draws
+			})
+			// Where this tab's bar belongs, from the box it was laid out in
+			// last frame: the tabs are always all there, so a press knows it
+			// at once and the bar starts moving on the same frame.
+			if bb, rb := b.Bounds(), row.Bounds(); bb.W > 0 && rb.W > 0 && t == sh.pending {
+				sh.tabX, sh.tabW = bb.X-rb.X+(bb.W-14)/2, bb.W
 			}
-			ui.Box(c).Grow(1)
-			if iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭评论").Clicked() {
-				a.sheet = nil
+			if b.Clicked() && !on {
+				a.commentTab(sh, t)
 			}
-		})
-		if sh.related {
+		}
+		tab(tabComments, "评论 "+count(sh.total))
+		if !a.isTikTok() {
+			tab(tabRelated, "相关推荐")
+		}
+		ui.Box(c).Grow(1)
+		if iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭评论").Clicked() {
+			a.sheet = nil
+		}
+		if sh.tabW <= 0 { // not laid out yet: the bar can wait a frame
+			return
+		}
+		slide := ui.Animation{Duration: 260 * time.Millisecond, Ease: func(x float32) float32 { return x * x * (3 - 2*x) }}
+		x := row.AnimateTo("ctab-x", sh.tabX, slide)
+		ui.Box(c.Key("ctab-bar")).Absolute().Bottom(padB).Left(x).Width(14).Height(2).Radius(1).Background(pal.accent)
+	})
+}
+
+// commentTab asks for t: once the tab showing has faded out, t takes the
+// panel and loads what it needs, if it has not been loaded before.
+func (a *app) commentTab(sh *sheet, t sheetTab) {
+	sh.show(t)
+	switch t {
+	case tabComments:
+		if len(sh.items) == 0 && sh.next != nil {
+			a.moreComments(sh)
+		}
+	case tabRelated:
+		sh.draft.emojiOpen = false
+		if len(sh.rel) == 0 {
+			a.moreRelated()
+		}
+	}
+}
+
+// commentTabBody is the tab showing, laid out only once the one before has
+// faded out: the two dissolve into one another rather than cut.
+func (a *app) commentTabBody(c *ui.Context, sh *sheet, panelW float32) {
+	dis := ui.Animation{Duration: 150 * time.Millisecond, Ease: func(x float32) float32 { return x * x * (3 - 2*x) }}
+	target := float32(0)
+	if sh.pending == sh.tab {
+		target = 1
+	}
+	body := ui.Column(c.Key("comments-body")).Grow(1).MinHeight(0)
+	vis := body.AnimateTo("tab-vis", target, dis)
+	if sh.pending != sh.tab && vis <= 0.02 { // faded out: the one asked for takes over
+		sh.setTab(sh.pending)
+	}
+	body.Opacity(vis).Children(func() {
+		if sh.tab == tabRelated {
 			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 				listFoot(c)
 				a.relatedList(c, sh, panelW)
@@ -2607,7 +2660,6 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 				}
 			}).Grow(1)
 		})
-		a.commentComposer(c, sh)
 	})
 }
 
@@ -2902,7 +2954,8 @@ func (a *app) everyoneRow(c *ui.Context, sh *sheet, panelW float32) {
 	b.Children(func() {
 		ui.Text(c, "大家都在搜：").FontSize(12.5).TextColor(pal.muted).SingleLine()
 		ui.Text(c, word).FontSize(12.5).TextColor(ui.Hex("#f9cc66")).SingleLine().Shrink(1).MinWidth(0)
-		ui.Icon(c, iconSearch).Size(12, 12).TextColor(pal.faint).Margin(0, 0, 0, 4)
+		ui.Box(c).Grow(1)
+		ui.Icon(c, iconSearch).Size(12, 12).TextColor(pal.faint)
 	})
 	if b.Clicked() {
 		a.search(word)
