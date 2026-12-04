@@ -249,7 +249,7 @@ func (a *app) ytRefreshBtn(c *ui.Context, key string, loading bool, onClick func
 		AlignItems(ui.Center).FocusRing(false).Label("刷新")
 	rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
 	rb.Children(func() {
-		ui.Icon(c, iconRefresh).Size(13, 13).TextColor(onOff(rb.Hovered(), pal.accent, pal.text))
+		spinningRefresh(c, rb, iconRefresh, 13).TextColor(onOff(rb.Hovered(), pal.accent, pal.text))
 		ui.Text(c, onOff(loading, "刷新中", "刷新")).FontSize(12.5).FontWeight(500).TextColor(onOff(rb.Hovered(), pal.accent, pal.text)).SingleLine()
 	})
 	if rb.Clicked() && onClick != nil {

@@ -2124,7 +2124,7 @@ func (a *app) tvSubRow(c *ui.Context, t *tvApp, s tvbox.Subscription) {
 			if ui.Button(c.Key("tv-sub-use:"+s.ID), "使用").Clicked() {
 				a.tvActivateSub(s)
 			}
-		} else if iconButton(c.Key("tv-sub-refresh:"+s.ID), iconRefresh, 14, pal.muted, "刷新订阅").Clicked() {
+		} else if refreshIconButton(c.Key("tv-sub-refresh:"+s.ID), 14, pal.muted, "刷新订阅").Clicked() {
 			a.tvRefreshConfig()
 		}
 		if iconButton(c.Key("tv-sub-del:"+s.ID), iconClose, 13, pal.muted, "删除订阅").Clicked() {
