@@ -3419,29 +3419,54 @@ func (a *app) mixHead(c *ui.Context, sh *sheet) {
 // (sideRow) in a panel panelW wide, the one playing tinted; a row pressed
 // plays it.
 func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float32) {
-	vs, busy, done, msg := sh.feed(t).videos()
-	ui.Scroll(c.Key(t)).Grow(1).Padding(4, 8, listFade, 8).Children(func() {
-		for i, v := range vs {
-			lead := "@" + v.Author
-			if t == sheetTabMix && v.Mix.Episode > 0 {
-				lead = fmt.Sprintf("第 %d 集", v.Mix.Episode)
-			}
-			b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), lengthLabel(v), panelW, v.ID == sh.v.ID, func() {
-				subLine(c, lead, v.Likes)
-			})
-			if b.Hovered() {
-				a.img.get(v.Poster) // what the stage shows until the video does
-			}
-			if b.Clicked() {
-				a.playSheetVideo(sh, t, i)
-			}
+	f := sh.feed(t)
+	vs, busy, done, msg := f.videos()
+	// Keep the rows keyed by id so an automatically loaded page does not
+	// reset the scroll, and ask for the next page as the end comes near:
+	// no 更多 button, scrolling down loads it.
+	f.list.KeepOffset = true
+	f.list.Key = func(i int) any {
+		if i == len(vs) {
+			return "foot"
 		}
-		a.feedFoot(c, sh, t, len(vs), busy, done, msg)
+		if i < len(vs) && vs[i].ID != "" {
+			return vs[i].ID
+		}
+		return i
+	}
+	f.list.NearEnd = 2
+	f.list.EndReached = func(last int) {
+		if !busy && !done && msg == "" && len(vs) > 0 {
+			a.moreFeed(sh, t)
+		}
+	}
+	ui.List(c.Key(t), &f.list, len(vs)+1, func(i int) {
+		if i == len(vs) {
+			ui.Column(c).Padding(4, 8, listFade, 8).Children(func() {
+				a.feedFoot(c, sh, t, len(vs), busy, done, msg)
+			})
+			return
+		}
+		v := vs[i]
+		lead := "@" + v.Author
+		if t == sheetTabMix && v.Mix.Episode > 0 {
+			lead = fmt.Sprintf("第 %d 集", v.Mix.Episode)
+		}
+		b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), lengthLabel(v), panelW, v.ID == sh.v.ID, func() {
+			subLine(c, lead, v.Likes)
+		})
+		if b.Hovered() {
+			a.img.get(v.Poster) // what the stage shows until the video does
+		}
+		if b.Clicked() {
+			a.playSheetVideo(sh, t, i)
+		}
 	})
 }
 
-// feedFoot ends a tab's videos: loading, why they failed, the press for
-// more, or what the tab says with none.
+// feedFoot ends a tab's videos: loading, why they failed, or what the tab
+// says with none. The next page loads as the list scrolls near its end, so
+// there is no 更多 button here.
 func (a *app) feedFoot(c *ui.Context, sh *sheet, t sheetTab, n int, busy, done bool, msg string) {
 	ui.Row(c).Padding(12, 0).Justify(ui.Center).Children(func() {
 		switch {
@@ -3449,10 +3474,6 @@ func (a *app) feedFoot(c *ui.Context, sh *sheet, t sheetTab, n int, busy, done b
 			ui.Text(c, "载入中…").FontSize(12).TextColor(pal.faint)
 		case msg != "":
 			ui.Text(c, msg).FontSize(12).TextColor(pal.faint)
-		case !done && n > 0:
-			if ui.Button(c.Key("more"), "更多").Clicked() {
-				a.moreFeed(sh, t)
-			}
 		case n == 0:
 			ui.Text(c, sheetTabs[t].empty).FontSize(12).TextColor(pal.faint)
 		}
