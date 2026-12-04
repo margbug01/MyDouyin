@@ -383,6 +383,7 @@ type app struct {
 	topRightX   float32 // the top-right buttons' left edge, as laid out last
 	accountRect ui.Rect // the account card's box as laid out last, which the pointer may cross into from the picture (orbit.go)
 	accountMute bool    // a press put the account card away until the pointer leaves the picture
+	mineFrom    []*page // the pages 我的 was opened over, which its back button returns to
 	autoTheater bool    // 网页全屏 came on as the window shrank, and goes as it grows (syncMinSize)
 	wasSmall    bool    // the window was smaller than the regular layout needs, as last laid out
 	regularSize [2]int  // the window's size as the regular layout last had it
@@ -682,15 +683,47 @@ func (a *app) isMine(p *page) bool {
 }
 
 // showMine shows 我的, at its tab name, as it was left; 观看历史 shown from
-// elsewhere loads anew.
+// elsewhere loads anew. 我的 is still a root, so a dock root pressed after it
+// restores what was over that root; the pages it was opened over are kept in
+// mineFrom, which its back button returns to.
 func (a *app) showMine(name string) {
 	if p := a.mine[name]; p != nil {
 		a.mineTab = name
 		if name == "观看历史" && a.pages[0] != p {
 			a.freshHistory()
 		}
+		if !a.isMine(a.cur()) {
+			from := a.pages
+			a.root(p)
+			a.mineFrom = from
+			return
+		}
+		if a.cur() != p {
+			// A change of tab inside 我的: swap the root page, keep mineFrom.
+			for _, s := range a.cur().list {
+				a.release(s)
+			}
+			a.pages[0] = p
+			a.sheet = nil
+			a.fill()
+			return
+		}
 		a.root(p)
 	}
+}
+
+// backMine returns from 我的 to the pages it was opened over: the one it came
+// from, and any over it.
+func (a *app) backMine() {
+	pages := a.mineFrom
+	if len(pages) == 0 {
+		return
+	}
+	a.mineFrom = nil
+	a.sheet = nil
+	a.pages = pages
+	a.paused = pages[len(pages)-1].paused
+	a.fill()
 }
 
 // findInHistory opens the videos of 观看历史 whose caption or author holds
@@ -2500,6 +2533,7 @@ func picksPage(c *dy.Client, title string, id int) *page {
 // shown; pressed with pages over it, r alone; r shown already, it is
 // refreshed, as Douyin's sidebar does pressed again; the dock does the same.
 func (a *app) root(r *page) {
+	a.mineFrom = nil
 	if r == a.follow || r == a.ttFollow { // who is followed may have changed elsewhere
 		a.refreshMe()
 		a.refreshFollows()
