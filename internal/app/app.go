@@ -2865,6 +2865,33 @@ func fileName(platform string, v dy.Video) string {
 
 var qualityRank = map[string]int{"4K": 5, "2K": 4, "1080P": 3, "720P": 2, "540P": 1}
 
+// smartStartTimeout is how long 智能 waits for a definition to show a picture
+// before dropping a tier: a 4K stream that stalls gives way to a lower one,
+// so the screen does not sit black while it waits.
+const smartStartTimeout = 2500 * time.Millisecond
+
+// vodCandidateURLs is the addresses build tries in order. 智能 starts at the
+// finest stream, walks down v.Qualities (finest first) and ends at Douyin's
+// own 智能 pick, PlayURL. A named definition keeps its single choice.
+func vodCandidateURLs(v dy.Video, quality string) []string {
+	if quality != "" && quality != "智能" {
+		return []string{videoQuality(v, quality).URL}
+	}
+	var out []string
+	seen := make(map[string]bool)
+	add := func(u string) {
+		if u != "" && !seen[u] {
+			seen[u] = true
+			out = append(out, u)
+		}
+	}
+	for _, q := range v.Qualities {
+		add(q.URL)
+	}
+	add(v.PlayURL)
+	return out
+}
+
 // videoQuality is what v plays in for the definition chosen: the one named,
 // else the best below it, as 1080P for 4K where the video has none, else
 // Douyin's pick (智能), which has no name. The bar shows its name.
@@ -3067,19 +3094,54 @@ func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time
 		}
 		return players{}, lastErr
 	}
-	url, opts := videoQuality(v, quality).URL, a.vodOptions(v)
-	// A native player shows AVPlayerLayer, TikTok's too: a stream opened
-	// with pixels for it would keep a BGRA pool it never reads.
-	var stream *media.Live
-	if preload != nil {
-		stream, _ = preload.OpenContext(ctx, native)
-	}
-	if stream == nil {
-		if stream, err = openVOD(ctx, url, opts, native); err != nil {
-			return players{}, err
+	opts := a.vodOptions(v)
+	urls := vodCandidateURLs(v, quality)
+	warmURL := videoQuality(v, quality).URL // what the preload asset was warmed for
+	// Try each definition in turn. Only the last attempt keeps the full ctx:
+	// an earlier one that shows no picture in smartStartTimeout is cancelled,
+	// which closes its stream and interrupts its WaitReady, then the next
+	// definition opens. This is 加载优先 + 清晰度优先, with no long black screen
+	// waiting on 4K. The finest stream that starts wins.
+	var lastErr error
+	for i, url := range urls {
+		if err = ctx.Err(); err != nil {
+			return
+		}
+		attemptCtx := ctx
+		var attemptCancel context.CancelFunc
+		if i < len(urls)-1 {
+			attemptCtx, attemptCancel = context.WithTimeout(ctx, smartStartTimeout)
+		}
+		// A native player shows AVPlayerLayer, TikTok's too: a stream opened
+		// with pixels for it would keep a BGRA pool it never reads. The preload
+		// asset is warmed for one address only, so it is used for that address
+		// and no other tier.
+		var stream *media.Live
+		if preload != nil && url == warmURL {
+			stream, _ = preload.OpenContext(attemptCtx, native)
+			preload = nil
+		}
+		if stream == nil {
+			stream, err = openVOD(attemptCtx, url, opts, native)
+		}
+		if err == nil {
+			pl, err = vodPlayers(attemptCtx, stream, native, resume)
+		}
+		if attemptCancel != nil {
+			attemptCancel()
+		}
+		if err == nil {
+			return pl, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return players{}, ctx.Err()
 		}
 	}
-	return vodPlayers(ctx, stream, native, resume)
+	if lastErr == nil {
+		lastErr = errors.New("media: no video address")
+	}
+	return players{}, lastErr
 }
 
 // openVOD opens an on-demand video's stream: for AVPlayerLayer where native,

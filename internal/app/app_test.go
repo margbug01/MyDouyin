@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -2934,6 +2935,16 @@ func TestVideoSourceFallbackFor4K(t *testing.T) {
 	}
 	if got := videoQuality(v4k, "智能").URL; got != "https://x/540" {
 		t.Fatalf("智能 pref = %s", got)
+	}
+	// 智能 starts at the finest definition and keeps Douyin's pick as the
+	// last resort; a named definition still resolves to a single stream.
+	if got := vodCandidateURLs(v4k, "智能"); !reflect.DeepEqual(got, []string{
+		"https://x/4k", "https://x/2k", "https://x/1080", "https://x/540",
+	}) {
+		t.Fatalf("智能 candidates = %v", got)
+	}
+	if got := vodCandidateURLs(v4k, "1080P"); !reflect.DeepEqual(got, []string{"https://x/1080"}) {
+		t.Fatalf("1080P candidates = %v", got)
 	}
 
 	// The bar shows what each video plays in, and the next 4K one is 4K again.
