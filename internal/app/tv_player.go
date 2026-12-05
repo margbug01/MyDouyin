@@ -614,7 +614,12 @@ func (a *app) tvOpenVodAt(siteKey string, v tvbox.Vod, epIdx int, route string, 
 		a.toast = "当前订阅中没有站点「" + tvFirst(v.SiteName, siteKey) + "」"
 		return
 	}
-	if v.Action != "" || tvIsConfigCenterSite(site) {
+	// The spider's action() runs for cards (清除…Cookie, 登入自己网盘: v.Action)
+	// and for id-less tiles on a config-center site (#79). A plain file item
+	// carries its path in v.ID and no action: run Detail and play it instead —
+	// routing it through action() hit 饭太硬's home JSON, silently swallowed, and
+	// the file never opened, only repeating the 正在打开 toast (#200).
+	if v.Action != "" || (tvIsConfigCenterSite(site) && v.ID == "") {
 		a.tvRunSpiderAction(site, v)
 		return
 	}

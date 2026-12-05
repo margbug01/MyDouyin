@@ -1978,6 +1978,37 @@ func TestTVNetdiskLoginRunsConfigCenterCard(t *testing.T) {
 	}
 }
 
+// Clicking a plain video file on the config center's site (饭太硬's 网盘 files
+// carry a vod_id and no action) plays it: #79 routed every click on such a site
+// into the spider's action() instead, whose home JSON was swallowed, so the file
+// never opened and only the 正在打开 toast repeated (#200).
+func TestTVConfigCenterFileItemPlaysInsteadOfSpiderAction(t *testing.T) {
+	t.Parallel()
+	svc := &fakeTVUI{fakeTVService: newFakeTVService()}
+	svc.cfg.Sites = append(slices.Clone(tvTestSites), tvTestSpiders...)
+	svc.pages["2"] = []tvbox.Vod{
+		{ID: "2222", Title: "清除夸父Cookie", Action: "quarkClean"},
+		{ID: "0000", Title: "登入自己网盘", Action: "LoginShow"},
+	}
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+
+	// A netdisk file in the spider's listing: an id, no action. Both the old
+	// (SpiderAction) and the new (Detail) path ask the service for detail, so
+	// the discriminator is whether a player opens at all.
+	a.tvOpenVod(tvbox.Vod{SiteKey: "MDrive", ID: "/电影/老爸老妈.S05E03.mp4", Title: "老爸老妈的浪漫史 S05E03"})
+	waitTV(t, a, tt, "player opened", func() bool { return a.tv.player != nil })
+	if _, act := svc.log(); act != "" {
+		t.Fatal("a file item with no action ran the spider's action() instead of Detail:", act)
+	}
+
+	// The site's cards keep their action() routing.
+	a.tvOpenVod(tvbox.Vod{SiteKey: "MDrive", ID: "0000", Title: "登入自己网盘", Action: "LoginShow"})
+	waitTV(t, a, tt, "card action run", func() bool { _, act := svc.log(); return act == "MDrive:LoginShow" })
+}
+
 // 片源管理 opens over an empty 片库, whose onboarding card has its own 添加订阅
 // form: the two forms show at once and must not share their fields.
 func TestTVSubDialogOverOnboarding(t *testing.T) {
