@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -594,6 +595,158 @@ func TestShortSheetListOffersMore(t *testing.T) {
 	if len(sh.rel.items) != 3 {
 		t.Fatalf("更多 loaded %d videos, want 3", len(sh.rel.items))
 	}
+}
+
+// Scrolling a comment list near its end loads the next page without clicking
+// 更多评论, stops once all comments are loaded, does not auto-retry while an
+// error is shown, and keeps 更多评论 for a first page too short to scroll (#206).
+func TestCommentListAutoLoadsOnScroll(t *testing.T) {
+	makePage := func(start, n int) []dy.Comment {
+		out := make([]dy.Comment, n)
+		for i := range n {
+			id := start + i
+			out[i] = dy.Comment{
+				ID:     fmt.Sprintf("c%d", id),
+				Author: fmt.Sprintf("用户%d", id),
+				Text:   fmt.Sprintf("评论内容 %d", id),
+			}
+		}
+		return out
+	}
+
+	t.Run("scroll_loads_pages_and_stops_when_done", func(t *testing.T) {
+		a := withRoots(&app{pages: []*page{stub("推荐", 1)}, posted: make(chan func(), 16)})
+		var calls atomic.Int32
+		sh := &sheet{
+			v:     dy.Video{ID: "v"},
+			items: makePage(0, 20),
+			next: func() ([]dy.Comment, error) {
+				switch calls.Add(1) {
+				case 1:
+					return makePage(20, 10), nil
+				default:
+					return nil, nil
+				}
+			},
+		}
+		tt := ui.NewTester(func(c *ui.Context) { a.commentPanel(c, sh) }, 1100, 760)
+		anchor, ok := tt.Find("评论内容 0")
+		if !ok {
+			t.Fatalf("first comment missing: %q", tt.Texts())
+		}
+		if calls.Load() != 0 || tt.HasText("评论内容 20") {
+			t.Fatalf("loaded before scrolling: calls=%d has20=%v", calls.Load(), tt.HasText("评论内容 20"))
+		}
+		x, y := anchor.X+anchor.W/2, anchor.Y+anchor.H/2
+
+		for i := 0; i < 30 && !sh.fetching && calls.Load() == 0; i++ {
+			tt.Wheel(x, y, 0, 120)
+			tt.Advance(300 * time.Millisecond)
+		}
+		if !sh.fetching && calls.Load() == 0 {
+			t.Fatalf("scrolling comments to the bottom did not auto-load page 2 (atEnd=%v, texts=%q)", sh.list.AtEnd(), tt.Texts())
+		}
+		drain(t, a, func() bool { return !sh.fetching })
+		tt.Frame()
+		if len(sh.items) != 30 {
+			t.Fatalf("after auto-load: %d comments, want 30", len(sh.items))
+		}
+
+		// Scroll further to verify page 2 renders and scrolling to the new end finishes the list.
+		seenPage2 := tt.HasText("评论内容 20")
+		for i := 0; i < 30 && (!seenPage2 || (!sh.fetching && !sh.done && calls.Load() < 2)); i++ {
+			tt.Wheel(x, y, 0, 120)
+			tt.Advance(300 * time.Millisecond)
+			if tt.HasText("评论内容 20") {
+				seenPage2 = true
+			}
+		}
+		if !seenPage2 {
+			t.Fatalf("page 2 comment never rendered after scrolling: %q", tt.Texts())
+		}
+		drain(t, a, func() bool { return !sh.fetching })
+		tt.Frame()
+		if !sh.done || calls.Load() != 2 {
+			t.Fatalf("after final page: done=%v calls=%d, want done=true calls=2", sh.done, calls.Load())
+		}
+
+		// Scrolling away from the end and back must not fetch again once done.
+		for range 5 {
+			tt.Wheel(x, y, 0, -120)
+			tt.Advance(300 * time.Millisecond)
+		}
+		for range 10 {
+			tt.Wheel(x, y, 0, 120)
+			tt.Advance(300 * time.Millisecond)
+		}
+		tt.Frame()
+		if !sh.list.AtEnd() || calls.Load() != 2 || sh.fetching {
+			t.Fatalf("fetched again after done: atEnd=%v calls=%d fetching=%v", sh.list.AtEnd(), calls.Load(), sh.fetching)
+		}
+	})
+
+	t.Run("error_does_not_auto_retry_on_scroll", func(t *testing.T) {
+		a := withRoots(&app{pages: []*page{stub("推荐", 1)}, posted: make(chan func(), 16)})
+		var calls atomic.Int32
+		sh := &sheet{
+			v:     dy.Video{ID: "v"},
+			items: makePage(0, 20),
+			msg:   "网络错误",
+			next: func() ([]dy.Comment, error) {
+				calls.Add(1)
+				return makePage(20, 2), nil
+			},
+		}
+		tt := ui.NewTester(func(c *ui.Context) { a.commentPanel(c, sh) }, 1100, 760)
+		anchor, ok := tt.Find("评论内容 0")
+		if !ok {
+			t.Fatalf("first comment missing: %q", tt.Texts())
+		}
+		x, y := anchor.X+anchor.W/2, anchor.Y+anchor.H/2
+
+		for i := 0; i < 30 && !sh.list.AtEnd(); i++ {
+			tt.Wheel(x, y, 0, 120)
+			tt.Advance(300 * time.Millisecond)
+		}
+		for range 3 {
+			tt.Wheel(x, y, 0, -120)
+			tt.Advance(300 * time.Millisecond)
+		}
+		for range 6 {
+			tt.Wheel(x, y, 0, 120)
+			tt.Advance(300 * time.Millisecond)
+		}
+		tt.Frame()
+		if !sh.list.AtEnd() || calls.Load() != 0 || sh.fetching {
+			t.Fatalf("error state auto-retried on scroll: atEnd=%v calls=%d fetching=%v", sh.list.AtEnd(), calls.Load(), sh.fetching)
+		}
+		if err := tt.Click("重试"); err != nil {
+			t.Fatalf("missing manual 重试 button: %v; texts %q", err, tt.Texts())
+		}
+		drain(t, a, func() bool { return !sh.fetching })
+		tt.Frame()
+		if calls.Load() != 1 || sh.msg != "" || len(sh.items) != 22 {
+			t.Fatalf("manual retry: calls=%d msg=%q items=%d", calls.Load(), sh.msg, len(sh.items))
+		}
+	})
+
+	t.Run("short_list_keeps_manual_more", func(t *testing.T) {
+		a := withRoots(&app{pages: []*page{stub("推荐", 1)}, posted: make(chan func(), 16)})
+		sh := &sheet{
+			v:     dy.Video{ID: "v"},
+			items: makePage(0, 2),
+			next:  func() ([]dy.Comment, error) { return makePage(2, 1), nil },
+		}
+		tt := ui.NewTester(func(c *ui.Context) { a.commentPanel(c, sh) }, 1100, 760)
+		if err := tt.Click("更多评论"); err != nil {
+			t.Fatalf("no 更多评论 under a short comment list: %v; texts %q", err, tt.Texts())
+		}
+		drain(t, a, func() bool { return !sh.fetching })
+		tt.Frame()
+		if len(sh.items) != 3 || !tt.HasText("评论内容 2") {
+			t.Fatalf("更多评论 loaded %d comments, texts %q", len(sh.items), tt.Texts())
+		}
+	})
 }
 
 // A search link in a comment ends in a magnifier, its own inline object;
