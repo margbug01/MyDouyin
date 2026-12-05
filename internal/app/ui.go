@@ -3307,6 +3307,14 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 			}
 		}
 	}
+	sh.list.NearEnd = 2
+	if sh.list.EndReached == nil {
+		sh.list.EndReached = func(int) {
+			if !sh.fetching && !sh.done && sh.msg == "" && len(sh.items) > 0 && sh.next != nil {
+				a.moreComments(sh)
+			}
+		}
+	}
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		listFoot(c)
 		ui.List(c.Key("comment-list"), &sh.list, len(sh.rows), func(i int) {
