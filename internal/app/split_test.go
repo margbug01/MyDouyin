@@ -173,7 +173,6 @@ func TestSplitSideBarClearsWindowButtons(t *testing.T) {
 	clearOf := func(name string, bar ui.TitleBar) {
 		t.Helper()
 		tt.SetTitleBar(bar)
-		tt.Frame()
 		buttons := []ui.Rect{{X: 0, Y: 0, W: bar.Left, H: bar.Bottom}, {X: winW - bar.Right, Y: 0, W: bar.Right, H: bar.Bottom}}
 		for _, l := range labels {
 			r, ok := tt.Find(l)
@@ -191,7 +190,7 @@ func TestSplitSideBarClearsWindowButtons(t *testing.T) {
 	macOS := ui.TitleBar{Height: 50, Left: 78, Bottom: 32}
 
 	clearOf("左右, Windows", windows)
-	a.split.percent = 100 * (winW - 240) / winW // the side as narrow as the divider goes
+	a.split.percent = float32(100*(winW-240)) / winW // the side as narrow as the divider goes
 	clearOf("左右 at its narrowest, Windows", windows)
 	a.split.percent = 50
 	clearOf("左右, macOS", macOS)
@@ -203,10 +202,8 @@ func TestSplitSideBarClearsWindowButtons(t *testing.T) {
 	a.split.vertical = true
 	clearOf("上下, Windows", windows)
 	tt.SetTitleBar(ui.TitleBar{})
-	tt.Frame()
 	plain, _ := tt.Find("关闭分屏")
 	tt.SetTitleBar(windows)
-	tt.Frame()
 	if r, _ := tt.Find("关闭分屏"); r != plain {
 		t.Errorf("上下: the window's buttons moved the bottom pane's 关闭分屏 from %+v to %+v", plain, r)
 	}
