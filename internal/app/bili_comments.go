@@ -90,10 +90,11 @@ func (a *app) biliCommenterName(c *ui.Context, key, name string, mid int64, vip 
 	btn := ui.ButtonBase(c.Key(key)).Radius(4).FocusRing(false).Cursor(ui.CursorPointer).Shrink(1).MinWidth(0).
 		Label("查看 " + name + " 的主页")
 	btn.Children(func() {
-		t := ui.Text(c, name).FontSize(size).FontWeight(600).TextColor(onOff(btn.Hovered() && !vip, pal.strong, color)).SingleLine()
-		if btn.Hovered() {
-			t.Underline()
+		ink := color
+		if btn.Hovered() && !vip {
+			ink = pal.strong
 		}
+		ui.Text(c, name).FontSize(size).FontWeight(600).TextColor(ink).SingleLine()
 	})
 	if btn.Clicked() {
 		a.biliOpenSpace(mid, name, "")

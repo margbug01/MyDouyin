@@ -132,14 +132,20 @@ func (a *app) commentRichText(c *ui.Context, sh *sheet, cm dy.Comment, size floa
 			}
 			offset += utf8.RuneCountInString(label)
 			var el ui.Element
+			// A RichText takes only Text, Link and RichText inside it, and its
+			// Link underlines on hover whoever asks, so a comment's links draw
+			// that underline in a transparent decoration colour: colour alone
+			// marks them, as the caption's tags and mentions.
 			if link.Kind == dy.CommentSearch {
 				searchIcons[offset] = true
 				offset++
-				el = ui.Link(c.Key(fmt.Sprint(link.Start)), "", "").FontSize(size).TextColor(linkInk).Label(label).Children(func() {
+				el = ui.Link(c.Key(fmt.Sprint(link.Start)), "", "").FontSize(size).TextColor(linkInk).
+					DecorationColor(ui.RGBA(0, 0, 0, 0)).Label(label).Children(func() {
 					ui.RichText(c, ui.Span{Text: label}, ui.Span{Text: "\uFFFC", ObjectWidth: size * 0.95, ObjectHeight: size * 0.85, ObjectDescent: size * 0.1})
 				})
 			} else {
-				el = ui.Link(c.Key(fmt.Sprint(link.Start)), label, "").FontSize(size).TextColor(linkInk)
+				el = ui.Link(c.Key(fmt.Sprint(link.Start)), label, "").FontSize(size).TextColor(linkInk).
+					DecorationColor(ui.RGBA(0, 0, 0, 0))
 			}
 			if el.Clicked() {
 				switch link.Kind {
@@ -227,7 +233,7 @@ func (a *app) commentGroupDialog(c *ui.Context) {
 						label := "群主 · " + g.Owner.Name
 						if g.Owner.SecUID == "" {
 							ui.Text(c, label).FontSize(13).TextColor(pal.muted)
-						} else if ui.Link(c.Key("owner"), label, "").FontSize(13).TextColor(commentLinkColor).Clicked() {
+						} else if plainTextLink(c, "owner", label, 13, commentLinkColor, pal.strong).Clicked() {
 							a.group.open = false
 							a.openAuthor(a.cur(), g.Owner.Name, g.Owner.SecUID)
 						}
@@ -242,4 +248,17 @@ func (a *app) commentGroupDialog(c *ui.Context) {
 			c.OpenURL(d.pageURL)
 		}
 	})
+}
+
+// plainTextLink is a clickable text span with no hover underline: it only
+// brightens, in the palette's ink for what is pressed, and shows a pointer,
+// used where a ui.Link would draw a line.
+func plainTextLink(c *ui.Context, key, label string, size float32, base, hover ui.Color) ui.Element {
+	b := ui.ButtonBase(c.Key(key)).FocusRing(false).Label(label).Cursor(ui.CursorPointer)
+	ink := base
+	if b.Hovered() {
+		ink = hover
+	}
+	b.Children(func() { ui.Text(c, label).FontSize(size).TextColor(ink) })
+	return b
 }
