@@ -75,7 +75,7 @@ private fun FeedPane(vm: AppViewModel, tab: ChannelTab) {
             val page = load.value
             val asGrid = tab.kind == ChannelKind.GRID || tab.kind == ChannelKind.SHORT_FEED || tab.kind == ChannelKind.LIVE ||
                 page.shelves.isEmpty()
-            if (asGrid) GridFeed(vm, key, tab, page, state) else ShelvesFeed(vm, key, page)
+            if (asGrid) GridFeed(vm, key, tab, page, state) else ShelvesFeed(vm, key, tab, page)
         }
     }
 }
@@ -115,15 +115,11 @@ private fun HeroHeader(card: MediaCard?) {
 /** Horizontal modes: hero header plus rows; vertical modes: rows of 9:16 covers. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
+private fun ShelvesFeed(vm: AppViewModel, key: String, tab: ChannelTab, page: FeedPage) {
     val isTv = LocalIsTv.current
     val horizontal = !vm.mode.vertical
     val continueRow = vm.history.valueOrNull?.filter { it.source == vm.mode && it.progressSec > 0 }.orEmpty()
-    val shelves = buildList {
-        if (horizontal && continueRow.isNotEmpty()) add(Shelf("continue", "继续观看", Aspect.LANDSCAPE, continueRow.take(20)))
-        addAll(page.shelves.filter { it.items.isNotEmpty() })
-        if (page.items.isNotEmpty()) add(Shelf("all", "全部", page.items.first().aspect, page.items))
-    }
+    val shelves = visibleShelves(page, tab, continueRow, horizontal)
     Column(Modifier.fillMaxSize()) {
         if (isTv && horizontal) HeroHeader(vm.hero ?: page.hero ?: shelves.firstOrNull()?.items?.firstOrNull())
         CompositionLocalProvider(LocalBringIntoViewSpec provides ColumnPivot) {
@@ -135,6 +131,23 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
                 itemsIndexed(shelves, key = { _, s -> s.id }) { row, shelf -> ShelfRow(vm, key, shelf, first = row == 0) }
             }
         }
+    }
+}
+
+/**
+ * The rows the shelves pane shows, from a FeedPage. A `mine` channel's
+ * shelves (追剧's 我的追剧 / 最近观看) keep their headers even while empty —
+ * they are the tabs the desktop always shows, and a fresh device would
+ * otherwise blank the whole channel (#170); any other channel's empty
+ * shelf has nothing to say and goes.
+ */
+internal fun visibleShelves(page: FeedPage, tab: ChannelTab, continueRow: List<MediaCard>, horizontal: Boolean): List<Shelf> {
+    val keepEmpty = tab.kind == ChannelKind.MINE
+    return buildList {
+        if (horizontal && continueRow.isNotEmpty()) add(Shelf("continue", "继续观看", Aspect.LANDSCAPE, continueRow.take(20)))
+        val fromPage = page.shelves.filter { keepEmpty || it.items.isNotEmpty() }
+        addAll(fromPage)
+        if (page.items.isNotEmpty()) add(Shelf("all", "全部", page.items.first().aspect, page.items))
     }
 }
 
