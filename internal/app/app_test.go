@@ -817,6 +817,46 @@ func TestControlBar(t *testing.T) {
 	}
 }
 
+// While the window hides (最小化, another window covering it), no frame
+// builds, so watch does not run and s.lastAt stays where it was. The
+// clock, though, goes on: a video near its end reaches it in the dark and
+// the looping player rewinds. The first frame after the window shows
+// again finds the video back at its start — a wrap the view never saw —
+// and 连播 skipped to the next video right there (#153: the video stalls
+// back to its start and is then skipped). A wrap the view watched asks
+// for the next as before; one that happened out of sight plays the video
+// from its start instead.
+func TestWatchNoNextAfterUnseenLoop(t *testing.T) {
+	t.Parallel()
+	p := stub("推荐", 2)
+	wall := time.Unix(1_000_000, 0)
+	a := withRoots(&app{pages: []*page{p}, autoNext: true, now: func() time.Time { return wall }})
+	s := p.list[0]
+
+	// On screen it plays to its end; the last frame watched it there.
+	if a.watch(s, 59*time.Second) {
+		t.Fatal("next while playing near the end")
+	}
+
+	// 最小化 for a minute and a half: the video ends unseen and rewinds.
+	// Restoring, the first frame reports it back near its start.
+	wall = wall.Add(90 * time.Second)
+	if a.watch(s, 2*time.Second) {
+		t.Fatal("连播 skipped to the next video for a wrap that happened 最小化 (#153)")
+	}
+	if s.lastAt != 2*time.Second {
+		t.Fatalf("lastAt not re-anchored to where the video is now: %v", s.lastAt)
+	}
+
+	// A wrap the view watched — frames close in wall time, lastAt near the
+	// end, the next frame back at the start — still asks for the next.
+	wall = wall.Add(100 * time.Millisecond)
+	s.lastAt = 59 * time.Second
+	if !a.watch(s, 300*time.Millisecond) {
+		t.Fatal("no next after a loop the view watched")
+	}
+}
+
 // A burst like a real video's (22 a second) must never overlap within a lane
 // at any moment of its flight; the excess is dropped, the user's own is not.
 func TestDanmakuLanesNeverOverlap(t *testing.T) {

@@ -61,6 +61,7 @@ type slot struct {
 	dmTo      time.Duration // how far into the video they are loaded
 	dmLoading bool
 	lastAt    time.Duration // where the view last saw it, which a loop goes back from
+	seenAt    time.Time     // the wall clock of that last look (viewedRecently)
 	reported  bool          // queued to tell Douyin it was watched (watched.go)
 	comments  *sheet        // its comments, fetched ahead once it played a moment
 
@@ -3371,15 +3372,38 @@ func (a *app) watch(s *slot, at time.Duration) bool {
 		s.reported = true
 		a.markWatched(s.v)
 	}
-	looped := at+time.Second < s.lastAt
+	// A wrap the view saw happens between frames close in wall time: the
+	// window was building frames, so the view was there. Out of sight, no
+	// frame builds and lastAt freezes; the clock plays on and the looping
+	// player rewinds in the dark, and the next frame after the window
+	// shows again reports a small at — that stall-and-wrap is not 连播's
+	// cue, the video just starts over in view (#153). A long wall-clock
+	// gap since the view last saw it marks those.
+	looped := at+time.Second < s.lastAt && a.viewedRecently(s)
 	if looped {
 		s.clearDanmaku()
 		s.dmTo, s.dmLoading = 0, false
 		s.dmGen++
 	}
 	s.lastAt = at
+	s.seenAt = a.clockNow()
 	return looped && a.autoNext
 }
+
+// viewedRecently reports whether a frame of the window saw s within a
+// moment of now: on screen, watch runs frame by frame, so lastAt is fresh;
+// across a hidden stretch it is stale by however long the window hid.
+func (a *app) viewedRecently(s *slot) bool {
+	if s.seenAt.IsZero() {
+		return true // never hidden (tests, or the first frames)
+	}
+	return a.clockNow().Sub(s.seenAt) < unseenLoopGap
+}
+
+// unseenLoopGap is the wall-clock age lastAt may carry for watch to take a
+// wrap for 连播's cue: frames run a fraction of a second apart, while the
+// hidden stretch behind #153 lasted whole seconds.
+const unseenLoopGap = 2 * time.Second
 
 func (a *app) toggle() {
 	a.paused = !a.paused
