@@ -364,7 +364,15 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool) {
 	button := func(icon *ui.SVG, label string) bool {
 		return iconButton(c, icon, 16, vid.text, label).Tooltip(label).Clicked()
 	}
-	ui.Column(c.Key("split-side")).Fill().Children(func() {
+	// The window's own buttons sit over the pane's top where it reaches the
+	// window's top corners: Windows' at the right beside the main pane, and
+	// macOS's too once it fills the window. It starts below them there, as
+	// narrow as the divider leaves it, so 关闭分屏 stays in reach (#204).
+	top := float32(0)
+	if bar := c.TitleBar(); a.split.zoomed && bar.Left+bar.Right > 0 || !a.split.vertical && bar.Right > 0 {
+		top = bar.Bottom
+	}
+	ui.Column(c.Key("split-side")).Fill().PaddingTop(top).Children(func() {
 		ui.Row(c.Key("split-side-bar")).Height(44).PaddingX(10).Gap(4).AlignItems(ui.Center).Background(ui.RGB(16, 16, 20)).Children(func() {
 			if side != modeNone {
 				ui.Image(c, modeLogo(side)).Size(20, 20)
