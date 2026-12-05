@@ -158,6 +158,70 @@ func TestSplitFromDouyinOffersTheSide(t *testing.T) {
 	shot(t, tt, "split-empty.png")
 }
 
+// #204, #209: the window's own buttons sit over the side pane's top where it
+// reaches the window's top corners: Windows' at the right beside the main
+// pane, at any width the divider leaves it, and macOS's too once it fills the
+// window. The side bar keeps clear of them, so 关闭分屏 stays in reach; the
+// bottom pane of 上下 is nowhere near them and keeps its place.
+func TestSplitSideBarClearsWindowButtons(t *testing.T) {
+	t.Parallel()
+	a, tt, _, _ := newHGPlayerTestEnv(t, &playerStubHGService{}, time.Minute)
+	const winW = 1100
+	tt.Frame()
+	a.splitOpen()
+	labels := []string{"MyHongguo", "副栏搜索", "副栏静音", "交换主副栏", "副栏全屏", "退出副栏全屏", "改为上下分屏", "关闭分屏"}
+	clearOf := func(name string, bar ui.TitleBar) {
+		t.Helper()
+		tt.SetTitleBar(bar)
+		tt.Frame()
+		buttons := []ui.Rect{{X: 0, Y: 0, W: bar.Left, H: bar.Bottom}, {X: winW - bar.Right, Y: 0, W: bar.Right, H: bar.Bottom}}
+		for _, l := range labels {
+			r, ok := tt.Find(l)
+			if !ok {
+				continue
+			}
+			for _, b := range buttons {
+				if r.W > 0 && b.W > 0 && r.X < b.X+b.W && b.X < r.X+r.W && r.Y < b.Y+b.H && b.Y < r.Y+r.H {
+					t.Errorf("%s: %s at %+v, under the window's buttons at %+v", name, l, r, b)
+				}
+			}
+		}
+	}
+	windows := ui.TitleBar{Height: 56, Right: 138, Bottom: 56}
+	macOS := ui.TitleBar{Height: 50, Left: 78, Bottom: 32}
+
+	clearOf("左右, Windows", windows)
+	a.split.percent = 100 * (winW - 240) / winW // the side as narrow as the divider goes
+	clearOf("左右 at its narrowest, Windows", windows)
+	a.split.percent = 50
+	clearOf("左右, macOS", macOS)
+	a.split.zoomed = true
+	clearOf("副栏全屏, Windows", windows)
+	clearOf("副栏全屏, macOS", macOS)
+	a.split.zoomed = false
+
+	a.split.vertical = true
+	clearOf("上下, Windows", windows)
+	tt.SetTitleBar(ui.TitleBar{})
+	tt.Frame()
+	plain, _ := tt.Find("关闭分屏")
+	tt.SetTitleBar(windows)
+	tt.Frame()
+	if r, _ := tt.Find("关闭分屏"); r != plain {
+		t.Errorf("上下: the window's buttons moved the bottom pane's 关闭分屏 from %+v to %+v", plain, r)
+	}
+	a.split.vertical = false
+
+	tt.Frame()
+	if err := tt.Click("关闭分屏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.split.on {
+		t.Fatal("关闭分屏 left 分屏 on")
+	}
+}
+
 // shot saves what tt shows to DY_SPLIT_SHOT, for a look by eye.
 func shot(t *testing.T, tt *ui.Tester, name string) {
 	dir := os.Getenv("DY_SPLIT_SHOT")
