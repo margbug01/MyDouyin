@@ -745,7 +745,7 @@ func (a *app) profileHeader(c *ui.Context, u dy.User, isSelf bool) {
 			}
 			if u.Signature != "" {
 				// On one line: a signature's blank lines would leave the second empty but for its ellipsis.
-				ui.Text(c, strings.Join(strings.Fields(u.Signature), " ")).FontSize(12.5).TextColor(pal.faint).MaxLines(2)
+				a.signatureText(c, u.Signature, 12.5, pal.faint, pal.strong)
 			}
 		})
 	})
@@ -1557,7 +1557,7 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, alpha float32, active boo
 		if a.isTikTok() && s.descShowTrans && s.descTrans != "" {
 			descText = s.descTrans
 		}
-		ui.Text(c, descText).FontSize(14).TextColor(ui.RGBA(255, 255, 255, 0.88)).MaxLines(2).TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.4))
+		a.descText(c, p, s, descText, 14, ui.RGBA(255, 255, 255, 0.88), &hovered)
 		if a.isTikTok() && strings.TrimSpace(s.v.Desc) != "" && !tiktok.IsMostlyChinese(s.v.Desc) {
 			label := "查看翻译"
 			switch {

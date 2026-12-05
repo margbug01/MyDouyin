@@ -117,7 +117,27 @@ type Video struct {
 
 	CommentSearch SearchPrompt // the 大家都在搜 word Douyin shows atop the video's comments, if any
 
+	Mentions []Mention // the @某人 in Desc that Douyin names, each with their sec_uid
+
 	Loudness media.LoudnessMeta // the integrated loudness and peak the service measured, if it gave them
+}
+
+// Mention is an @某人 in a caption: the name as the caption writes it, and the
+// sec_uid of who Douyin says it is. Nicknames repeat, so the sec_uid is what
+// opens the right page.
+type Mention struct {
+	Name, SecUID string
+}
+
+// MentionID is the sec_uid of the @name in v's caption, or "" when Douyin
+// named no one of that name there.
+func (v Video) MentionID(name string) string {
+	for _, m := range v.Mentions {
+		if m.Name == name {
+			return m.SecUID
+		}
+	}
+	return ""
 }
 
 // IsAlbum reports whether v is a 图文 post, its pictures in place of a video.
@@ -976,7 +996,8 @@ type aweme struct {
 	Saved       int   `json:"collect_stat"`
 	Recommended int   `json:"user_recommend_status"` // 2: recommended by the signed-in user
 	Top         int   `json:"is_top"`
-	Author      struct {
+
+	Author struct {
 		Nickname     string
 		UID          string `json:"uid"`
 		SecUID       string `json:"sec_uid"`
@@ -1018,6 +1039,8 @@ type aweme struct {
 			Words []struct{ Word string }
 		} `json:"suggest_words"`
 	} `json:"suggest_words"`
+
+	Extra []commentExtra `json:"text_extra"` // the #话题 and @某人 spans of Desc, as a comment's
 }
 
 // commentSearchPrompt is the word suggested atop the comments (scene
@@ -1053,6 +1076,39 @@ func (a addr) first() string {
 	return a.URLs[0]
 }
 
+// mentions lists the @某人 in a's caption, each with the sec_uid Douyin gives
+// it, so a mention opens the person named rather than whoever shares the
+// nickname. Its offsets count UTF-16 units of Desc, as comments' text_extra
+// do, and an offset inside a surrogate pair names no one.
+func (a *aweme) mentions() []Mention {
+	if len(a.Extra) == 0 || a.Desc == "" {
+		return nil
+	}
+	offsets := make([]int, 0, len(a.Desc)+1)
+	for i, r := range a.Desc {
+		offsets = append(offsets, i)
+		if r > 0xffff {
+			offsets = append(offsets, -1)
+		}
+	}
+	offsets = append(offsets, len(a.Desc))
+	var out []Mention
+	for _, x := range a.Extra {
+		if x.Type != 0 || x.SecUID == "" || x.Start < 0 || x.End <= x.Start || x.End >= len(offsets) {
+			continue
+		}
+		start, end := offsets[x.Start], offsets[x.End]
+		if start < 0 || end <= start {
+			continue
+		}
+		name := strings.TrimSpace(strings.TrimPrefix(a.Desc[start:end], "@"))
+		if name != "" {
+			out = append(out, Mention{Name: name, SecUID: x.SecUID})
+		}
+	}
+	return out
+}
+
 // videos keeps the entries that play: videos with a play address, 图文
 // posts and live rooms; ads have none.
 func videos(list []aweme) []Video {
@@ -1072,7 +1128,8 @@ func videos(list []aweme) []Video {
 			Likes: a.Stats.Likes, Comments: a.Stats.Comments, Collects: a.Stats.Collects, Shares: a.Stats.Shares,
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0),
-			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 2, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt()}
+			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 2, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt(),
+			Mentions: a.mentions()}
 		if album := a.album(); album != nil {
 			first := album.Photos[0]
 			v.Album, v.W, v.H = album, first.W, first.H
