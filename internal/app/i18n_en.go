@@ -575,6 +575,7 @@ var enText = map[string]string{
 	"切换图片缩放":    "Toggle image zoom",
 	"复制图片失败：%s": "Failed to copy image: %s",
 	"图片已复制":     "Image copied",
+	"图片无法转换":    "The image cannot be converted",
 	"保存评论图片":    "Save comment image",
 	"下载图片失败：%s": "Failed to download image: %s",
 	"保存失败：%s":   "Save failed: %s",
