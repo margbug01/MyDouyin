@@ -131,8 +131,8 @@ func (a *app) biliOpenPGCAt(seasonID, epID int64, title, cover string, resume ti
 		return
 	}
 	b := a.ensureBili()
-	a.biliStopPlayer()
-	a.biliStopLive()
+	a.biliReleasePlayer()
+	a.biliReleaseLive()
 
 	v := bili.Video{
 		BVID:  fmt.Sprintf("ss%d", seasonID),

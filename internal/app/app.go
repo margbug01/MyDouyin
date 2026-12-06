@@ -413,6 +413,7 @@ type app struct {
 	dockLabels  bool    // 侧栏显示文字: the dock's names stay under its icons (#151)
 	theater     bool    // 网页全屏: the video fills the window, the dock and bars away
 	theaterPrev bool    // theater as it was when full screen came on, which leaving it by toggle restores (#24)
+	winFS       bool    // window full-screen state when win is nil (tests)
 	topLeftEnd  float32 // the top bar's left group's right edge, as laid out last (searchField)
 	topRightX   float32 // the top-right buttons' left edge, as laid out last
 	accountRect ui.Rect // the account card's box as laid out last, which the pointer may cross into from the picture (orbit.go)

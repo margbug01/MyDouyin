@@ -542,8 +542,8 @@ func (a *app) biliOpenVideoAt(v bili.Video, resume time.Duration) {
 		return
 	}
 	b := a.ensureBili()
-	a.biliStopPlayer()
-	a.biliStopLive()
+	a.biliReleasePlayer()
+	a.biliReleaseLive()
 
 	bp := &biliPlayer{
 		video:        v,
@@ -969,12 +969,15 @@ func (a *app) biliHidePlayer() {
 	}
 	bp.releasePlayer()
 	a.dropPicture(modeBili)
-	if a.theater || a.fullScreen() {
+	if a.theater {
 		a.setFullScreen(false)
 	}
 }
 
-func (a *app) biliStopPlayer() {
+// biliReleasePlayer tears down the active player without leaving full screen
+// or theater, so opening another video/PGC/live keeps the current window state
+// (matching hgReleasePlayer, #62, #281).
+func (a *app) biliReleasePlayer() {
 	if a.bili != nil && a.bili.player != nil {
 		bp := a.bili.player
 		a.biliReportProgress(bp, bp.currentPos(), true)
@@ -989,7 +992,11 @@ func (a *app) biliStopPlayer() {
 	}
 	a.clearDanmakuCanvases()
 	a.dropPicture(modeBili)
-	if a.theater || a.fullScreen() {
+}
+
+func (a *app) biliStopPlayer() {
+	a.biliReleasePlayer()
+	if a.theater {
 		a.setFullScreen(false)
 	}
 }
