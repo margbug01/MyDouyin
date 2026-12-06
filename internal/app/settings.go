@@ -86,6 +86,8 @@ type settings struct {
 	AISubAuto      bool          `json:"aiSubAuto,omitempty"`      // 无自带字幕时自动启用 AI 字幕
 	Lang           string        `json:"lang,omitempty"`           // 界面语言: "" for Chinese, "en" for English (#228)
 
+	BiliWatchLayout string `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
+
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
 	KeyBindings map[string]string `json:"keyBindings,omitempty"`
@@ -182,6 +184,7 @@ func (s settings) equal(other settings) bool {
 		eqAISub(s.AISub, other.AISub) &&
 		s.AISubAuto == other.AISubAuto &&
 		s.Lang == other.Lang &&
+		s.BiliWatchLayout == other.BiliWatchLayout &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
 
@@ -285,6 +288,7 @@ func (a *app) loadSettings(file string) {
 		a.aiSub.cfg = aisub.Config{}
 	}
 	a.aiSub.autoEnable = s.AISubAuto
+	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
@@ -389,6 +393,8 @@ func (a *app) current() settings {
 		AISubAuto:      a.aiSub.autoEnable,
 		Lang:           uiLang(),
 		KeyBindings:    a.keyOverrides,
+
+		BiliWatchLayout: normalizeBiliWatchLayout(a.biliWatchLayout),
 	}
 }
 

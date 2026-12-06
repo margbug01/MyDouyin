@@ -47,11 +47,18 @@ func (a *app) biliView(c *ui.Context) {
 			})
 			return
 		}
-		a.biliDock(c, b, winH)
+		hideDock := !a.theater && a.biliPlaying() && a.biliImmersiveWatch() && !a.commentsBelow
+		if !hideDock {
+			a.biliDock(c, b, winH)
+		}
 		a.topRight(c)
 		ui.Column(c.Key("bili-shell")).Fill().Children(func() {
 			a.biliTopBar(c, b)
-			ui.Column(c.Key("bili-main-body")).Grow(1).MinHeight(0).PaddingStart(contentLeft).Children(func() {
+			bodyPad := float32(contentLeft)
+			if hideDock {
+				bodyPad = 0
+			}
+			ui.Column(c.Key("bili-main-body")).Grow(1).MinHeight(0).PaddingStart(bodyPad).Children(func() {
 				if top := b.top(); top != nil {
 					switch top.kind {
 					case biliPageSearch:
@@ -129,7 +136,15 @@ func (a *app) biliTopBar(c *ui.Context, b *biliApp) {
 				if iconButton(c.Key("bili-back"), iconBack, 18, pal.muted, "返回").Clicked() {
 					a.biliPop()
 				}
-				if top.kind != biliPagePlayer { // the watch page heads itself with the title
+				if top.kind == biliPagePlayer {
+					if !a.commentsBelow {
+						a.biliWatchLayoutToggle(c)
+					}
+					if a.biliImmersiveWatch() && !a.commentsBelow && b.player != nil && !b.player.drawerOpen {
+						ui.Text(c, tl(biliFirstNonEmpty(b.player.video.Title, b.player.video.BVID))).FontSize(14).FontWeight(600).
+							TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(260)
+					}
+				} else { // non-player sub-pages show their title in the top bar
 					ui.Text(c, tl(top.title)).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(240)
 				}
 			} else {
