@@ -32,6 +32,7 @@ type images struct {
 
 type picture struct {
 	bmp      *ui.Bitmap
+	player   *ui.VideoPlayer // of an animated picture asked for as one; bmp is nil for it
 	loading  bool
 	failed   bool // kept, so a broken address is not asked for every frame
 	used     int  // the frame that last showed it
@@ -61,13 +62,15 @@ func newImages(fetch func(string) ([]byte, error), post func(func())) *images {
 // or if it failed; asking starts the loading. A nil images has none, as in a
 // test without a client.
 func (im *images) get(url string) *ui.Bitmap {
-	return im.getSized(url, pictureEdge)
+	bmp, _ := im.getWith(url, url, pictureEdge, false)
+	return bmp
 }
 
 // getSized returns the picture at url scaled to fit within maxEdge pixels on
 // its longest side, keeping memory proportional to the display size.
 func (im *images) getSized(url string, maxEdge int) *ui.Bitmap {
-	return im.getKeyed(url, url, maxEdge)
+	bmp, _ := im.getWith(url, url, maxEdge, false)
+	return bmp
 }
 
 // getFull returns the picture at url decoded up to commentFullEdge under a
@@ -76,12 +79,36 @@ func (im *images) getFull(url string) *ui.Bitmap {
 	if url == "" {
 		return nil
 	}
-	return im.getKeyed("@full:"+url, url, commentFullEdge)
+	bmp, _ := im.getWith("@full:"+url, url, commentFullEdge, false)
+	return bmp
 }
 
-func (im *images) getKeyed(key, url string, maxEdge int) *ui.Bitmap {
+// getAnimated is getSized for a comment picture that may animate, under its
+// own key so a picture the rest of the app shows still is still: its bitmap,
+// nil for an animated one, and the player of it looping, nil for a still one.
+func (im *images) getAnimated(url string, maxEdge int) (*ui.Bitmap, *ui.VideoPlayer) {
+	return im.getWith("@anim:"+url, url, maxEdge, true)
+}
+
+// getAnimatedFull is getAnimated of a comment picture's own size, under its
+// own key, as getFull is of a thumbnail's.
+func (im *images) getAnimatedFull(url string, maxEdge int) (*ui.Bitmap, *ui.VideoPlayer) {
+	if url == "" {
+		return nil, nil
+	}
+	if maxEdge <= 0 {
+		maxEdge = commentFullEdge
+	}
+	return im.getWith("@anim-full:"+url, url, maxEdge, true)
+}
+
+// getWith returns the picture asked for by key, scaled to fit within maxEdge
+// pixels on its longest side, and its player when anim asks for one and it
+// animates. They are nil while it loads or if it failed; asking starts the
+// loading.
+func (im *images) getWith(key, url string, maxEdge int, anim bool) (*ui.Bitmap, *ui.VideoPlayer) {
 	if im == nil || url == "" {
-		return nil
+		return nil, nil
 	}
 	if maxEdge <= 0 {
 		maxEdge = pictureEdge
@@ -91,28 +118,28 @@ func (im *images) getKeyed(key, url string, maxEdge int) *ui.Bitmap {
 		select {
 		case im.slots <- struct{}{}:
 		default:
-			return nil // the next redraw retries visible pictures; no unbounded map or queue
+			return nil, nil // the next redraw retries visible pictures; no unbounded map or queue
 		}
 		p = &picture{loading: true, used: im.frame}
 		im.m[key] = p
-		go im.load(key, url, p, maxEdge)
-		return nil
+		go im.load(key, url, p, maxEdge, anim)
+		return nil, nil
 	}
 	p.used = im.frame
-	if p.bmp == nil && !p.loading && !p.failed {
+	if p.bmp == nil && p.player == nil && !p.loading && !p.failed {
 		select {
 		case im.slots <- struct{}{}:
 		default:
-			return nil
+			return nil, nil
 		}
 		p.loading = true
-		go im.load(key, url, p, maxEdge)
-		return nil
+		go im.load(key, url, p, maxEdge, anim)
+		return nil, nil
 	}
 	if p.bmp != nil && p.drawn == 0 {
 		p.drawn = im.frame + 1
 	}
-	return p.bmp
+	return p.bmp, p.player
 }
 
 // failedAt reports whether the picture asked for by key failed to load.
@@ -124,14 +151,20 @@ func (im *images) failedAt(key string) bool {
 	return p != nil && p.failed
 }
 
-func (im *images) load(key, url string, p *picture, maxEdge int) {
+// load fetches the picture asked for by key and decodes it: as the player of
+// an animation when anim asks for one and the data animates, and otherwise as
+// the still picture up to maxEdge.
+func (im *images) load(key, url string, p *picture, maxEdge int, anim bool) {
 	var bmp *ui.Bitmap
+	var player *ui.VideoPlayer
 	var encoded []byte
 	var err error
 	cacheDir := im.cacheDir
-	if cached := readCoverCache(cacheDir, url, maxEdge); len(cached) > 0 {
-		if b, derr := ui.DecodeBitmap(cached); derr == nil {
-			bmp = b
+	if !anim {
+		if cached := readCoverCache(cacheDir, url, maxEdge); len(cached) > 0 {
+			if b, derr := ui.DecodeBitmap(cached); derr == nil {
+				bmp = b
+			}
 		}
 	}
 	if bmp == nil {
@@ -139,26 +172,42 @@ func (im *images) load(key, url string, p *picture, maxEdge int) {
 		raw, err = im.fetch(url)
 		if err == nil {
 			im.decoding <- struct{}{}
-			bmp, encoded, err = decodePictureEdgeBytes(raw, maxEdge)
+			if anim {
+				player = newAnimation(raw, maxEdge)
+			}
+			if player == nil {
+				bmp, encoded, err = decodePictureEdgeBytes(raw, maxEdge)
+			}
 			<-im.decoding
 		}
 	}
 	<-im.slots
 	im.post(func() {
 		if im.m[key] != p {
+			if player != nil {
+				player.Close()
+			}
 			return
 		}
-		p.loading, p.bmp, p.failed = false, bmp, err != nil
+		p.loading, p.bmp, p.player, p.failed = false, bmp, player, err != nil
 		if err != nil && im.failed != nil {
 			im.failed(err)
 		}
-		if bmp != nil {
+		switch {
+		case bmp != nil:
 			w, h := bmp.Size()
 			p.bytes = w * h * 4
 			im.bytes += p.bytes
+		case player != nil:
+			// The player keeps its first frame and a few ahead: account them as
+			// the frames a comment shows, so a list of animations is evicted too.
+			if w, h := player.Size(); w > 0 && h > 0 {
+				p.bytes = w * h * 4 * 4
+				im.bytes += p.bytes
+			}
 		}
 	})
-	if err == nil {
+	if err == nil && player == nil {
 		queueCoverWrite(cacheDir, url, maxEdge, encoded)
 	}
 }
@@ -168,6 +217,11 @@ func (im *images) load(key, url string, p *picture, maxEdge int) {
 func (im *images) clear() {
 	if im == nil {
 		return
+	}
+	for _, p := range im.m {
+		if p.player != nil {
+			p.player.Close()
+		}
 	}
 	clear(im.m)
 	im.bytes = 0
@@ -194,6 +248,9 @@ func (im *images) sweep() {
 	if len(im.m) > keep || im.bytes > budget {
 		for url, p := range im.m {
 			if !p.loading && p.used < im.frame {
+				if p.player != nil {
+					p.player.Close()
+				}
 				im.bytes -= p.bytes
 				delete(im.m, url)
 			}

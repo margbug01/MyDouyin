@@ -75,13 +75,12 @@ func (a *app) picViewerDialog(c *ui.Context) {
 	pic := v.pics[v.idx]
 	fullURL := pic.Full()
 	var bmp *ui.Bitmap
-	if v.fullEdge > 0 && fullURL != "" {
-		bmp = v.img.getKeyed("@full:"+fullURL, fullURL, v.fullEdge)
-	} else {
-		bmp = v.img.getFull(fullURL)
-	}
-	if bmp == nil && pic.Thumb != "" {
-		bmp = v.img.getSized(pic.Thumb, commentPicEdge)
+	var pl *ui.VideoPlayer
+	bmp, pl = v.img.getAnimatedFull(fullURL, v.fullEdge)
+	if bmp == nil && pl == nil && pic.Thumb != "" {
+		// The thumbnail stands in, still, while the picture loads: the list's
+		// player is no smaller than it, and plays there.
+		bmp, _ = v.img.getAnimated(pic.Thumb, commentPicEdge)
 	}
 
 	winW, winH := c.Size()
@@ -172,17 +171,19 @@ func (a *app) picViewerDialog(c *ui.Context) {
 			}
 
 			drawW, drawH := float32(320), float32(320)
-			if bmp != nil {
-				bw, bh := float32(0), float32(0)
-				iw, ih := bmp.Size()
-				bw, bh = float32(iw), float32(ih)
-				if bw > 0 && bh > 0 {
-					fit := min(stageW/bw, stageH/bh)
-					if fit > 1 && !pic.Sticker {
-						fit = min(fit, 2)
-					}
-					drawW, drawH = bw*fit*v.zoom, bh*fit*v.zoom
+			bw, bh := 0, 0
+			switch {
+			case pl != nil:
+				bw, bh = pl.Size()
+			case bmp != nil:
+				bw, bh = bmp.Size()
+			}
+			if bw > 0 && bh > 0 {
+				fit := min(stageW/float32(bw), stageH/float32(bh))
+				if fit > 1 && !pic.Sticker {
+					fit = min(fit, 2)
 				}
+				drawW, drawH = float32(bw)*fit*v.zoom, float32(bh)*fit*v.zoom
 			}
 			boxW := min(stageW, max(float32(240), drawW))
 			boxH := min(stageH, max(float32(200), drawH))
@@ -218,14 +219,17 @@ func (a *app) picViewerDialog(c *ui.Context) {
 			v.panX = max(-limitX, min(v.panX, limitX))
 			v.panY = max(-limitY, min(v.panY, limitY))
 			canvas.Children(func() {
-				if bmp == nil {
+				switch {
+				case pl != nil:
+					ui.Video(c, pl).Absolute().Size(drawW, drawH).Left((boxW-drawW)/2 + v.panX).Top((boxH-drawH)/2 + v.panY).PassThrough()
+				case bmp == nil:
 					ui.Text(c, "图片载入中…").FontSize(13).TextColor(vid.muted)
-					return
+				default:
+					ui.Image(c, bmp).Absolute().Size(drawW, drawH).Left((boxW-drawW)/2 + v.panX).Top((boxH-drawH)/2 + v.panY).PassThrough()
 				}
-				ui.Image(c, bmp).Absolute().Size(drawW, drawH).Left((boxW-drawW)/2 + v.panX).Top((boxH-drawH)/2 + v.panY).PassThrough()
 			})
 			_, _, dragged := canvas.DragEnded()
-			if canvas.Clicked() && !dragged && bmp != nil {
+			if canvas.Clicked() && !dragged && (bmp != nil || pl != nil) {
 				v.zoom = onOff(v.zoom > 1.05, float32(1), 1.75)
 			}
 
