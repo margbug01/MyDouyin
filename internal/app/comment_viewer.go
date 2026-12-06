@@ -1,14 +1,22 @@
 package app
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"image"
+	"image/png"
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"douyin/internal/dy"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,6 +34,12 @@ type picViewer struct {
 	saveTitle  string // OS save dialog title; defaults to "保存评论图片"
 	saveBase   string // default save filename stem; defaults to "comment"
 	fullEdge   int    // decode edge for full image; defaults to commentFullEdge
+	// data is the picture's own bytes, for dragging it to another
+	// application (QQ, Word), fetched once while it shows; dataURL is the
+	// address they were fetched for. An animation keeps its frames in them.
+	dataURL     string
+	data        []byte
+	dataLoading bool
 }
 
 func (a *app) openPicViewer(img *images, pics []dy.CommentPic, idx int) {
@@ -36,6 +50,96 @@ func (a *app) openPicViewer(img *images, pics []dy.CommentPic, idx int) {
 		idx = 0
 	}
 	a.picViewer = picViewer{open: true, img: img, pics: pics, idx: idx, zoom: 1}
+}
+
+// loadForDrag fetches the picture's own bytes once while it shows, for a
+// drag to another application: a file a drop carries keeps an animated GIF
+// or WebP's frames, which a picture on the clipboard would not.
+func (v *picViewer) loadForDrag(a *app, rawURL string) {
+	if rawURL == "" || v.dataURL == rawURL {
+		return
+	}
+	v.dataURL, v.data, v.dataLoading = rawURL, nil, true
+	go func() {
+		data, err := v.img.fetch(rawURL)
+		a.post(func() {
+			if v.dataURL != rawURL {
+				return
+			}
+			v.dataLoading = false
+			if err == nil {
+				v.data = data
+			}
+		})
+	}()
+}
+
+// dragData is the picture as a drag to another application carries it: its
+// own file first, so QQ sends a GIF or WebP whole, and its first frame as
+// PNG when no file can be written.
+func (v *picViewer) dragData(a *app) transfer.Data {
+	if len(v.data) == 0 {
+		return transfer.Data{}
+	}
+	if p := a.dragFile(v.dataURL, v.data, guessImageExt(v.dataURL, v.data)); p != "" {
+		if data, err := transfer.FileData(p); err == nil {
+			return data
+		}
+	}
+	if pngData, err := picturePNG(v.data); err == nil {
+		return transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, pngData)))
+	}
+	return transfer.Data{}
+}
+
+// dragFile writes data once to a scratch file named after rawURL and
+// returns its path, or "" when it cannot be written. A dropped file is what
+// QQ, Word and others take; the files are in the temporary directory, where
+// ones a week old are removed as new ones come.
+func (a *app) dragFile(rawURL string, data []byte, ext string) string {
+	dir := filepath.Join(os.TempDir(), "MyDouyin-drag")
+	sum := sha256.Sum256([]byte(rawURL))
+	path := filepath.Join(dir, hex.EncodeToString(sum[:8])+ext)
+	if fi, err := os.Stat(path); err == nil && fi.Size() == int64(len(data)) {
+		return path
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return ""
+	}
+	pruneOlder(dir, 7*24*time.Hour)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return ""
+	}
+	return path
+}
+
+// pruneOlder removes files in dir last changed before age.
+func pruneOlder(dir string, age time.Duration) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cut := time.Now().Add(-age)
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && info.ModTime().Before(cut) {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// picturePNG decodes picture data as the PNG a clipboard holds, an animated
+// GIF's or WebP's first frame among it: the clipboard keeps a picture, not
+// an animation.
+func picturePNG(data []byte) ([]byte, error) {
+	img, _, err := image.Decode(bytes.NewReader(webPPreview(data)))
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 func (v *picViewer) step(delta int) {
@@ -74,6 +178,7 @@ func (a *app) picViewerDialog(c *ui.Context) {
 	}
 	pic := v.pics[v.idx]
 	fullURL := pic.Full()
+	v.loadForDrag(a, fullURL)
 	var bmp *ui.Bitmap
 	var player *ui.VideoPlayer // a GIF's or an animated WebP's frames, playing (#230)
 	if v.fullEdge > 0 && fullURL != "" {
@@ -189,6 +294,11 @@ func (a *app) picViewerDialog(c *ui.Context) {
 			boxH := min(stageH, max(float32(200), drawH))
 
 			canvas := ui.ButtonBase(c.Key("pic-canvas")).Size(boxW, boxH).Padding(0).Radius(8).Clip().Center().FocusRing(false).Label("切换图片缩放")
+			if v.zoom <= 1.05 && len(v.data) > 0 {
+				// At its own size the picture has nothing to pan, so a press
+				// moved away drags it out; zoomed in, the same drag pans it.
+				canvas.DragDataFrom(func() transfer.Data { return v.dragData(a) })
+			}
 			canvas.HandleInput(func(ev ui.InputEvent) bool {
 				oldZoom := v.zoom
 				switch ev.Kind {
@@ -254,7 +364,12 @@ func (a *app) copyCommentPic(rawURL string) {
 	go func() {
 		data, err := im.fetch(rawURL)
 		if err == nil {
-			err = mygo.Clipboard.WriteImage(data)
+			// The clipboard takes a PNG: copies a JPEG, GIF or WebP as the
+			// PNG of its picture, an animation's first frame.
+			var pngData []byte
+			if pngData, err = picturePNG(data); err == nil {
+				err = mygo.Clipboard.WriteImage(pngData)
+			}
 		}
 		a.post(func() {
 			if err != nil {
