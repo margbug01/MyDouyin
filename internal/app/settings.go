@@ -86,8 +86,11 @@ type settings struct {
 	AISubAuto      bool          `json:"aiSubAuto,omitempty"`      // 无自带字幕时自动启用 AI 字幕
 	Lang           string        `json:"lang,omitempty"`           // 界面语言: "" for Chinese, "en" for English (#228)
 
-	BiliGridDensity string `json:"biliGridDensity,omitempty"` // MyBili feed card density: "", "medium", or "compact"
-	BiliWatchLayout string `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
+	BiliGridDensity       string            `json:"biliGridDensity,omitempty"`       // MyBili feed card density: "", "medium", or "compact"
+	BiliWatchLayout       string            `json:"biliWatchLayout,omitempty"`       // MyBili watch page layout: "" (classic wide) or "immersive"
+	BiliSponsorBlock      bool              `json:"biliSponsorBlock,omitempty"`      // enable SponsorBlock-compatible segment actions (#278)
+	BiliSponsorServer     string            `json:"biliSponsorServer,omitempty"`     // user-configured SponsorBlock-compatible server URL (#278)
+	BiliSponsorCategories map[string]string `json:"biliSponsorCategories,omitempty"` // non-default per-category behaviors (auto/manual/mark/off)
 
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
@@ -187,6 +190,9 @@ func (s settings) equal(other settings) bool {
 		s.Lang == other.Lang &&
 		s.BiliGridDensity == other.BiliGridDensity &&
 		s.BiliWatchLayout == other.BiliWatchLayout &&
+		s.BiliSponsorBlock == other.BiliSponsorBlock &&
+		s.BiliSponsorServer == other.BiliSponsorServer &&
+		maps.Equal(s.BiliSponsorCategories, other.BiliSponsorCategories) &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
 
@@ -292,6 +298,13 @@ func (a *app) loadSettings(file string) {
 	a.aiSub.autoEnable = s.AISubAuto
 	a.biliGridDensity = normalizeBiliGridDensity(s.BiliGridDensity)
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
+	a.biliBSBOn = s.BiliSponsorBlock
+	a.loadBiliBSBCategories(s.BiliSponsorCategories)
+	if err := a.applyBiliBSBServer(s.BiliSponsorServer); err != nil {
+		a.biliBSBServer = ""
+		a.biliBSBServerDraft = ""
+		a.toast = "空降服务器地址无效：" + err.Error()
+	}
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
@@ -397,8 +410,11 @@ func (a *app) current() settings {
 		Lang:           uiLang(),
 		KeyBindings:    a.keyOverrides,
 
-		BiliGridDensity: normalizeBiliGridDensity(a.biliGridDensity),
-		BiliWatchLayout: normalizeBiliWatchLayout(a.biliWatchLayout),
+		BiliGridDensity:       normalizeBiliGridDensity(a.biliGridDensity),
+		BiliWatchLayout:       normalizeBiliWatchLayout(a.biliWatchLayout),
+		BiliSponsorBlock:      a.biliBSBOn,
+		BiliSponsorServer:     strings.TrimSpace(a.biliBSBServer),
+		BiliSponsorCategories: a.serializedBiliBSBCategories(),
 	}
 }
 
@@ -419,6 +435,7 @@ func (a *app) saveSettings() {
 		return
 	}
 	s.DanmakuBlock = slices.Clone(s.DanmakuBlock)
+	s.BiliSponsorCategories = maps.Clone(s.BiliSponsorCategories)
 	s.KeyBindings = maps.Clone(s.KeyBindings)
 	a.saved = s
 	w := &a.settingsSave
@@ -530,6 +547,12 @@ func (a *app) openAISubSettings() {
 // openTVEngineSettings opens 频道与账号 with the 高级 · 红果签名与 MyTV 引擎 panel expanded.
 func (a *app) openTVEngineSettings() {
 	a.settingsChanAdvOpen = true
+	a.openSettings(settingsChannels)
+}
+
+// openBiliSponsorSettings opens 频道与账号 with the 哔哩哔哩空降助手 panel expanded.
+func (a *app) openBiliSponsorSettings() {
+	a.settingsBiliBSBOpen = true
 	a.openSettings(settingsChannels)
 }
 
@@ -974,6 +997,15 @@ func (a *app) settingsBody(c *ui.Context) {
 				if ui.Button(c.Key("local-settings-add"), tl("选择…")).Disabled(a.lv.picking).Clicked() {
 					a.pickLocalFolders()
 				}
+			})
+			bsbPill := "未配置"
+			bsbActive := false
+			if a.biliBSBServer != "" {
+				bsbPill = onOff(a.biliBSBOn, "已开启", "已配置")
+				bsbActive = a.biliBSBOn
+			}
+			disclosure("bili-bsb", "哔哩哔哩空降助手", "自填 SponsorBlock 兼容服务端地址，标记并跳过广告等片段", bsbPill, bsbActive, &a.settingsBiliBSBOpen, func() {
+				a.biliSponsorSettingsRows(c, row)
 			})
 			disclosure("channel-adv", "高级 · 红果签名与 MyTV 引擎", "直连开关、自定义签名、匿名设备重置、TMDB 密钥与安卓源引擎", "", false, &a.settingsChanAdvOpen, func() {
 				row("红果绕过系统代理", "红果接口与视频直连", func() {

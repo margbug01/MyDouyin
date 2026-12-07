@@ -540,6 +540,7 @@ type app struct {
 	settingsKeyQuery    string       // live search query on 快捷键
 	settingsKeyBox      ui.Handle    // focus handle for 快捷键 search input
 	settingsAISubOpen   bool         // collapsible AI 实时字幕接口 panel
+	settingsBiliBSBOpen bool         // collapsible 哔哩哔哩空降助手 panel
 	settingsChanAdvOpen bool         // collapsible 红果签名与 MyTV 引擎 panel
 	settingsExtAdvOpen  bool         // collapsible 外部播放器高级选项 panel
 	settingsCompOpen    bool         // collapsible 客厅电视伴侣 panel
@@ -612,7 +613,16 @@ type app struct {
 	newHGAccount         func(hg.Service) hgAccountAPI       // test hook for the Hongguo account service
 	openHGStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	newBiliService       func(bili.Config) bili.Service // test hook for lazy Bilibili service creation
+	newBiliSponsorBlock  func(bili.SponsorBlockConfig) *bili.SponsorBlockClient
 	openBiliStream       func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
+	biliBSBOn            bool
+	biliBSBServer        string
+	biliBSBServerDraft   string
+	biliBSBServerBox     ui.Handle
+	biliBSBCats          map[string]bili.SponsorBehavior
+	biliBSBTestBusy      bool
+	biliBSBTestGen       int
+	biliBSBTestMsg       string
 	biliGridDensity      string                     // "", "medium", or "compact" (MyBili wide feed grid density)
 	biliWatchLayout      string                     // "" (classic wide) or "immersive" (full-height player + integrated sidebar)
 	newYTService         func(yt.Config) yt.Service // test hook for lazy YouTube service creation
@@ -2427,8 +2437,8 @@ func (a *app) escape() {
 				bp.favOpen = false
 				return
 			}
-			if bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.coinOpen {
-				bp.qualityOpen, bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false, false
+			if bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.coinOpen || bp.bsbMenuOpen {
+				bp.qualityOpen, bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen, bp.bsbMenuOpen = false, false, false, false, false, false, false
 				return
 			}
 		}

@@ -275,6 +275,7 @@ func (a *app) biliPlayPGCEpisodeAt(idx int, resume time.Duration) {
 	bp.subCues = nil
 	bp.subGen++
 	bp.chapters = nil
+	bp.bsb.reset()
 	bp.rel = bili.VideoRelation{}
 	bp.relLoaded = false
 	bp.relGen++
@@ -290,6 +291,7 @@ func (a *app) biliPlayPGCEpisodeAt(idx int, resume time.Duration) {
 	a.biliLoadDanmaku(bp, ep.CID, ep.Duration)
 	if strings.HasPrefix(ep.BVID, "BV") {
 		a.biliLoadPlayerInfo(bp, ep.CID)
+		a.biliLoadSponsorSegments(bp, ep.BVID, ep.CID)
 		a.biliLoadRelations(bp)
 	}
 	if ep.AID > 0 {

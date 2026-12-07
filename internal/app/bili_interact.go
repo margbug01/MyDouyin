@@ -159,7 +159,7 @@ func (a *app) biliSubtitleMenu(c *ui.Context, bp *biliPlayer) {
 	if btn.Clicked() {
 		bp.subtitleOpen = !bp.subtitleOpen
 		if bp.subtitleOpen {
-			bp.qualityOpen, bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.coinOpen = false, false, false, false, false
+			bp.qualityOpen, bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.coinOpen, bp.bsbMenuOpen = false, false, false, false, false, false
 		}
 	}
 	key := bp.aiSubKey()

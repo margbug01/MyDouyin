@@ -172,6 +172,7 @@ type biliPage struct {
 // biliApp holds lazily initialized MyBili state, caches, and services.
 type biliApp struct {
 	svc bili.Service
+	bsb *bili.SponsorBlockClient
 	cfg bili.Config
 	img *images
 

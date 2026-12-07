@@ -89,6 +89,11 @@ func (a *app) applyProxySetting(raw string) error {
 			}
 		}
 	}
+	if a.bili != nil && a.bili.bsb != nil {
+		if err := a.bili.bsb.SetProxy(trimmed); err != nil {
+			return err
+		}
+	}
 	a.proxyURL = trimmed
 	a.proxyDraft = trimmed
 	return nil
