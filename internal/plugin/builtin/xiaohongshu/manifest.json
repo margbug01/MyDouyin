@@ -1,0 +1,22 @@
+{
+  "id": "xiaohongshu",
+  "version": "0.9.0",
+  "name": "MyXiaohongshu",
+  "label": "小红书",
+  "aliases": ["xhs", "rednote"],
+  "group": "short_video",
+  "icon": "icon.svg",
+  "iconPng": "icon.png",
+  "accentColor": "#E83152",
+  "entry": "plugin.ts",
+  "capabilities": ["home", "search", "detail", "web_login"],
+  "channels": [{"id": "home", "title": "发现", "kind": "shelves"}],
+  "searchHint": "搜索笔记或粘贴 RedNote 链接",
+  "network": {
+    "baseUrl": "https://www.rednote.com",
+    "loginUrl": "https://www.rednote.com/zh",
+    "allowedHosts": ["www.rednote.com"],
+    "imageReferer": "https://www.rednote.com/",
+    "proxyPolicy": "system"
+  }
+}
