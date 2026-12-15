@@ -60,6 +60,9 @@ type Client struct {
 	// routeHealth remembers recently working/failing local playback routes
 	// so healthy fast routes are tried first on subsequent episodes.
 	routeHealth playbackRouteHealth
+	// lastAutoDeviceReset throttles the automatic anonymous-device rotation
+	// after a playback gateway empty response (autoDeviceResetCooldown).
+	lastAutoDeviceReset time.Time
 }
 
 // clientRuntime is what Reconfigure rebuilds from a Config.
@@ -859,6 +862,17 @@ func (c *Client) ResolvePlayback(ctx context.Context, episodeID string) (Playbac
 			}
 		}
 	}
+	// The playback gateway answers an anonymous device with empty 200 bodies
+	// after a short window; a freshly registered device gets a new window
+	// (2026-12-15). Rotate once automatically instead of leaving a dead
+	// device to the error banner, throttled so repeated failures cannot
+	// register devices in a tight loop.
+	if err != nil && localCtx.Err() == nil {
+		var gwErr *PlaybackGatewayError
+		if errors.As(err, &gwErr) && c.autoResetAnonymousDevice(localCtx) {
+			pb, err = c.resolveLocalPlayback(localCtx, episodeID, ct, cfgStore.Current())
+		}
+	}
 	if localCancel != nil {
 		localCancel()
 	}
@@ -875,6 +889,29 @@ func (c *Client) ResolvePlayback(ctx context.Context, episodeID string) (Playbac
 		}
 	}
 	return Playback{}, err
+}
+
+const autoDeviceResetCooldown = 30 * time.Second
+
+// autoResetAnonymousDevice registers a fresh anonymous device after the
+// playback gateway rejected the current one with an empty 200 response. It
+// returns true when a new device was registered and the caller should retry
+// the local playback pass. At most one rotation happens per cooldown; the
+// manual ResetDevice is not throttled.
+func (c *Client) autoResetAnonymousDevice(ctx context.Context) bool {
+	c.mu.Lock()
+	if !c.lastAutoDeviceReset.IsZero() && time.Since(c.lastAutoDeviceReset) < autoDeviceResetCooldown {
+		c.mu.Unlock()
+		return false
+	}
+	c.lastAutoDeviceReset = time.Now()
+	c.mu.Unlock()
+	if err := c.ResetDevice(ctx); err != nil {
+		log.Printf("hg: auto reset anonymous device failed: %v", err)
+		return false
+	}
+	log.Printf("hg: playback gateway empty 200; rotated anonymous device and retrying")
+	return true
 }
 
 func (c *Client) resolveRemotePlayback(ctx context.Context, remoteSC *sdk.Client, episodeID string) (Playback, error) {
@@ -932,6 +969,9 @@ func (c *Client) ListDanmaku(ctx context.Context, seriesID, episodeID string, st
 
 func (c *Client) ResetDevice(ctx context.Context) error {
 	c.routeHealth.reset()
+	c.mu.Lock()
+	c.lastAutoDeviceReset = time.Now()
+	c.mu.Unlock()
 	localSC, remoteSC := c.playbackClients()
 	err := localSC.ResetDevice(ctx)
 	if remoteSC != nil {

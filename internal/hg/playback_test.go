@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -540,8 +541,10 @@ func TestResolvePlaybackGatewayErrorAndClassify(t *testing.T) {
 	if _, err2 := c.ResolvePlayback(context.Background(), epID); !errors.Is(err2, sdk.ErrAnonymousLimited) {
 		t.Fatalf("second ResolvePlayback err = %v, want ErrAnonymousLimited", err2)
 	}
-	if got := registerHits.Load(); got != 1 {
-		t.Fatalf("device_register hit %d times across empty 200s, want at most 1", got)
+	// One automatic anonymous-device rotation after the first empty 200
+	// (the second ResolvePlayback must respect the rotation cooldown).
+	if got := registerHits.Load(); got != 2 {
+		t.Fatalf("device_register hit %d times across empty 200s, want 2 (initial register + one auto rotation)", got)
 	}
 
 	info := ClassifyError(err)
@@ -558,6 +561,42 @@ func TestResolvePlaybackGatewayErrorAndClassify(t *testing.T) {
 	plainInfo := ClassifyError(sdk.ErrAnonymousLimited)
 	if plainInfo.Kind != ErrKindAnonymousLimited || plainInfo.Message != plainMsg {
 		t.Fatalf("ClassifyError(sdk.ErrAnonymousLimited) = %+v, want unchanged msg=%q", plainInfo, plainMsg)
+	}
+}
+
+func TestResolvePlaybackAutoRotatesAnonymousDeviceOnGatewayEmpty(t *testing.T) {
+	const epID = "7100000000000716"
+	var registerHits atomic.Int32
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "device_register"):
+			n := registerHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"device_id":71000000000000%02d,"install_id":72000000000000%02d,"device_id_str":"71000000000000%02d","install_id_str":"72000000000000%02d"}`, n, n, n, n)))
+		case r.URL.Path == defaultV5PlayerPath && registerHits.Load() >= 2:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(mustJSON(t, map[string]any{"code": 0, "data": map[string]any{"video_model_data": map[string]any{
+				epID: map[string]any{"video_model": videoModelJSON(t, "https://cdn.example/auto-reset-720.mp4", "bytevc1")},
+			}}})))
+		case r.URL.Path == defaultV5PlayerPath || r.URL.Path == defaultVideoTabPath || r.URL.Path == defaultLegacyPath:
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"data":{}}`))
+		}
+	}))
+	defer apiSrv.Close()
+
+	c := newHermeticPlaybackClient(t, Config{ProfileDir: t.TempDir(), Direct: true, PlaybackConfigURL: "-"}, apiSrv.URL)
+	pb, err := c.ResolvePlayback(context.Background(), epID)
+	if err != nil {
+		t.Fatalf("ResolvePlayback after auto rotation = %v", err)
+	}
+	if len(pb.Streams) == 0 || pb.Streams[0].URL != "https://cdn.example/auto-reset-720.mp4" {
+		t.Fatalf("streams = %+v, want the fresh device's video", pb.Streams)
+	}
+	if got := registerHits.Load(); got != 2 {
+		t.Fatalf("device_register hit %d times, want 2 (initial + one auto rotation)", got)
 	}
 }
 
