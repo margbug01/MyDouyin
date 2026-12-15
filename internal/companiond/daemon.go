@@ -131,6 +131,7 @@ type Server struct {
 	comp        *companion.Server
 
 	television *iptv
+	tunerSrv   *http.Server
 	adminLn    net.Listener
 	adminSrv   *http.Server
 
@@ -280,6 +281,14 @@ func (s *Server) Start() error {
 		s.comp = nil
 		return fmt.Errorf("companiond: listen admin %s: %w", adminAddr, err)
 	}
+	if addr := os.Getenv("MYDOUYIN_TUNER_LISTEN"); addr != "" {
+		if e := s.startTuners(addr); e != nil {
+			ln.Close()
+			s.comp.Close()
+			s.comp = nil
+			return e
+		}
+	}
 	s.adminLn = ln
 	s.adminSrv = &http.Server{
 		Handler:           s.AdminHandler(),
@@ -378,6 +387,9 @@ func pickFreeTCPPort() (int, error) {
 // Close shuts down the Admin HTTP server, Companion server, TVBox JVM engine,
 // and flushes the watch history log to disk.
 func (s *Server) Close() error {
+	if s.tunerSrv != nil {
+		_ = s.tunerSrv.Close()
+	}
 	if s.television != nil {
 		s.television.close()
 	}
