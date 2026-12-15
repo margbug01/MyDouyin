@@ -80,6 +80,9 @@ func TestIndicatorTrayMenu(t *testing.T) {
 		t.Fatal("hidden window did not retain its paused tray menu")
 	}
 	item("播放").Click(nil, nil)
+	if a.blurResume != nil || a.blurAutoPause {
+		t.Fatal("tray play left auto-pause/resume armed")
+	}
 	item("静音").Click(nil, nil)
 	if item("暂停") == nil || item("取消静音") == nil {
 		t.Fatal("hidden tray actions left stale labels")
@@ -312,8 +315,9 @@ func TestTrayMenuActionsVisibleAndHidden(t *testing.T) {
 // #785: minimized to the tray, 切走窗口时 still decides what plays. 自动暂停
 // pauses it and coming back plays it on, unless the user paused it first;
 // 自动小窗播放 opens 小窗 in place of the tray, closed as the window comes
-// back; 不处理 pauses as the tray did. 缩到托盘时继续播放 overrides each and
-// plays on in the tray, and closing to the tray pauses without 小窗 or resume.
+// back; 不处理 pauses as the tray did and resumes on coming back. 缩到托盘时
+// 继续播放 overrides each and plays on in the tray, and closing to the tray
+// pauses without 小窗 and resumes on coming back.
 func TestMinimizeToTrayFollowsBlurAction(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -327,7 +331,7 @@ func TestMinimizeToTrayFollowsBlurAction(t *testing.T) {
 		{name: "自动暂停, paused by the user", blur: blurPause, paused: true, inTray: true},
 		{name: "自动小窗播放", blur: blurPip, pip: true, playing: true, playsBack: true},
 		{name: "自动小窗播放, nothing playing", blur: blurPip, paused: true, inTray: true},
-		{name: "不处理", blur: blurKeep, inTray: true},
+		{name: "不处理", blur: blurKeep, inTray: true, playsBack: true},
 		{name: "自动暂停, keep playing", blur: blurPause, keepPlaying: true, inTray: true, playing: true, playsBack: true},
 		{name: "自动小窗播放, keep playing", blur: blurPip, keepPlaying: true, inTray: true, playing: true, playsBack: true},
 	} {
@@ -410,11 +414,11 @@ func TestPauseOnOpenWhileAway(t *testing.T) {
 	}
 }
 
-// #785: closing to the tray is not leaving the app: it pauses, opens no
-// 小窗 and plays nothing on as the window comes back, whatever 切走窗口时.
-func TestCloseToTrayIgnoresBlurAction(t *testing.T) {
+// Closing to the tray pauses what plays, opens no 小窗 and plays it on when
+// the window comes back, whatever 切走窗口时. What the user paused stays.
+func TestCloseToTrayResumesAfterPause(t *testing.T) {
 	t.Parallel()
-	for _, blur := range []string{blurPause, blurPip} {
+	for _, blur := range []string{blurKeep, blurPause, blurPip} {
 		factory, _ := fakeTrayFactory()
 		a := withRoots(&app{pages: []*page{stub("推荐", 2)}, newTray: factory})
 		newTester(a).Frame()
@@ -423,10 +427,52 @@ func TestCloseToTrayIgnoresBlurAction(t *testing.T) {
 			t.Fatalf("%s: closed: paused %v, 小窗 %v", blur, a.paused, a.pipOn)
 		}
 		a.showFromTray()
-		a.cameBack()
-		if !a.paused {
-			t.Fatalf("%s: came back from a close, the video plays", blur)
+		if a.paused {
+			t.Fatalf("%s: came back from a close, the video stays paused", blur)
 		}
+	}
+	t.Run("paused by the user", func(t *testing.T) {
+		factory, _ := fakeTrayFactory()
+		a := withRoots(&app{pages: []*page{stub("推荐", 2)}, newTray: factory})
+		newTester(a).Frame()
+		a.closeToTray = true
+		a.toggle()
+		if !a.keepInTray() || !a.hideToTray() || !a.paused {
+			t.Fatal("close to tray changed the user's pause")
+		}
+		a.showFromTray()
+		if !a.paused {
+			t.Fatal("came back from a close, the user-paused video plays")
+		}
+	})
+}
+
+func TestTrayRestoreResumesWithoutFocus(t *testing.T) {
+	factory, _ := fakeTrayFactory()
+	a := withRoots(&app{pages: []*page{stub("推荐", 2)}, newTray: factory})
+	newTester(a).Frame()
+	a.closeToTray, a.blurAction = true, blurKeep
+	if !a.keepInTray() || !a.hideToTray() || !a.paused {
+		t.Fatal("close to tray did not pause")
+	}
+	a.showFromTray() // no cameBack/focus event follows
+	if a.inTray || a.paused || a.blurResume != nil || a.blurAutoPause {
+		t.Fatalf("restore left tray %v, paused %v, resume %v, autoPause %v", a.inTray, a.paused, a.blurResume != nil, a.blurAutoPause)
+	}
+}
+
+func TestExternalTrayRestoreResumesMinimizedToTray(t *testing.T) {
+	factory, _ := fakeTrayFactory()
+	a := withRoots(&app{pages: []*page{stub("推荐", 2)}, newTray: factory})
+	newTester(a).Frame()
+	a.minimizeToTray, a.blurAction = true, blurKeep
+	a.minimizedToTray()
+	if !a.inTray || !a.paused {
+		t.Fatalf("minimized: in tray %v, paused %v", a.inTray, a.paused)
+	}
+	a.restoreExternalTray() // Dock restored the window without a tray click
+	if a.inTray || a.paused || a.blurResume != nil || a.blurAutoPause {
+		t.Fatalf("external restore left tray %v, paused %v, resume %v, autoPause %v", a.inTray, a.paused, a.blurResume != nil, a.blurAutoPause)
 	}
 }
 

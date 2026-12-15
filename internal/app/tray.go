@@ -50,7 +50,7 @@ var unreadTrayPNG = sync.OnceValue(func() []byte {
 // keepInTray decides what closing the main window does: with 关闭窗口时缩到
 // 托盘 on it keeps the app (true), the video paused unless 缩到托盘时继续播放
 // is on; off, or once a quit is under way, the window closes and the app
-// with it.
+// with it. What the tray paused resumes when the window comes back.
 func (a *app) keepInTray() bool {
 	if !a.closeToTray || a.quitting {
 		return false
@@ -60,11 +60,15 @@ func (a *app) keepInTray() bool {
 }
 
 // pauseForTray pauses what plays as the window goes to the tray, unless
-// 缩到托盘时继续播放 keeps it playing, as for music (#362).
+// 缩到托盘时继续播放 keeps it playing, as for music (#362). The player it
+// paused is remembered to resume when the window comes back, unless the user
+// paused it or changed playback from the tray meanwhile.
 func (a *app) pauseForTray() {
-	a.blurAutoPause, a.blurResume = false, nil
-	if !a.trayKeepsPlaying {
-		a.pausePlayback()
+	a.blurAutoPause = !a.trayKeepsPlaying
+	if a.trayKeepsPlaying {
+		a.blurResume = nil
+	} else if a.blurResume == nil && (!a.isShortVideo() || a.shortPlays()) {
+		a.blurResume = a.pausePlayback()
 	}
 	a.syncFollowAway()
 }
@@ -88,7 +92,17 @@ func (a *app) minimizedToTray() {
 			return
 		}
 	}
-	if !a.hideToTray() {
+	// On Windows leave the window minimized and visible: a third-party Dock
+	// such as MyDockFinder keeps its minimized preview card then, while the
+	// tray icon and 切走窗口时's pause still follow this path. Closing to the
+	// tray and 老板键 still hide the window in hideToTray.
+	var kept bool
+	if runtime.GOOS == "windows" {
+		kept = a.keepMinimizedInTray()
+	} else {
+		kept = a.hideToTray()
+	}
+	if !kept {
 		return
 	}
 	if follow && a.blurAction == blurPause {
@@ -299,11 +313,10 @@ func (a *app) shortPlays() bool {
 	return len(a.pages) > 0 && a.cur().plays() || a.searchInline != nil
 }
 
-// cameBack undoes leftApp as the main window has the keyboard again: what
-// it paused plays on, unless it plays already, and the 小窗 it opened
-// closes, the video back in the main window. What the user paused stays.
-func (a *app) cameBack() {
-	a.restoreExternalTray()
+// resumeFromAway resumes what leaving or hiding to the tray paused, unless
+// it plays already or the user paused it; it also closes the 小窗 it opened,
+// the video back in the main window. What the user paused stays.
+func (a *app) resumeFromAway() {
 	a.blurAutoPause = false
 	if resume := a.blurResume; resume != nil {
 		a.blurResume = nil
@@ -317,6 +330,12 @@ func (a *app) cameBack() {
 		a.setPip(false)
 	}
 	a.syncFollowAway()
+}
+
+// cameBack undoes leftApp as the main window has the keyboard again.
+func (a *app) cameBack() {
+	a.restoreExternalTray()
+	a.resumeFromAway()
 }
 
 func (a *app) pauseOnScreenLock() {
@@ -654,6 +673,28 @@ func (a *app) hideToTray() bool {
 	return true
 }
 
+// keepMinimizedInTray puts the tray icon up for a window the OS already
+// minimized, without hiding it: a Dock that keeps minimized windows (as
+// MyDockFinder does) still shows its live preview card. The window stays
+// minimized and the tray menu and restore paths work as in hideToTray.
+func (a *app) keepMinimizedInTray() bool {
+	if !a.makeTray() {
+		return false
+	}
+	if a.searchInline != nil {
+		a.release(a.searchInline)
+	}
+	a.setPip(false)
+	if err := a.flushSettings(); err != nil {
+		log.Printf("settings: flush on hide to tray: %v", err)
+	}
+	a.inTray = true
+	a.releaseIdleWebViews()
+	a.scheduleHeapTrim()
+	a.syncFollowAway()
+	return true
+}
+
 // makeTray makes the tray icon once, and reports whether there is one.
 func (a *app) makeTray() bool {
 	if a.quitting {
@@ -835,6 +876,8 @@ func (s trayMenuState) items(a *app) []*mygo.MenuItem {
 			Label: tl(onOff(s.playing, "暂停", "播放")),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				// The active player can change without changing the labels.
+				// The user decided, so drop any auto-pause/resume still armed.
+				a.blurAutoPause, a.blurResume = false, nil
 				if a.xmPlaying() {
 					a.xmTogglePlay()
 				} else if toggle, _, ok := a.trayPlayControl(); ok {
@@ -914,11 +957,12 @@ func (a *app) restoreExternalTray() {
 		mygo.App.Dock.Show()
 	}
 	a.syncTray()
-	a.syncFollowAway()
+	a.resumeFromAway()
 }
 
 // showFromTray brings the window back from the tray, restored if it went
 // there minimized, and tears down the tray icon unless 托盘图标常驻 is on.
+// It resumes playback the tray paused even when no focus event follows.
 func (a *app) showFromTray() {
 	a.bossHidden, a.bossResume, a.inTray = false, nil, false
 	if a.win != nil {
@@ -930,6 +974,6 @@ func (a *app) showFromTray() {
 	}
 	a.awayMainOff = false
 	a.awayMainMin = a.win != nil && a.win.IsMinimized()
-	a.syncFollowAway()
+	a.resumeFromAway()
 	a.syncTray()
 }
