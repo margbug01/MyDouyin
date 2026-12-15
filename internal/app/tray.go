@@ -88,7 +88,17 @@ func (a *app) minimizedToTray() {
 			return
 		}
 	}
-	if !a.hideToTray() {
+	// On Windows leave the window minimized and visible: a third-party Dock
+	// such as MyDockFinder keeps its minimized preview card then, while the
+	// tray icon and 切走窗口时's pause still follow this path. Closing to the
+	// tray and 老板键 still hide the window in hideToTray.
+	var kept bool
+	if runtime.GOOS == "windows" {
+		kept = a.keepMinimizedInTray()
+	} else {
+		kept = a.hideToTray()
+	}
+	if !kept {
 		return
 	}
 	if follow && a.blurAction == blurPause {
@@ -644,6 +654,28 @@ func (a *app) hideToTray() bool {
 	}
 	// Persist debounced settings when hiding to tray so an installer closing
 	// the main window and later terminating the tray process cannot lose them (#504).
+	if err := a.flushSettings(); err != nil {
+		log.Printf("settings: flush on hide to tray: %v", err)
+	}
+	a.inTray = true
+	a.releaseIdleWebViews()
+	a.scheduleHeapTrim()
+	a.syncFollowAway()
+	return true
+}
+
+// keepMinimizedInTray puts the tray icon up for a window the OS already
+// minimized, without hiding it: a Dock that keeps minimized windows (as
+// MyDockFinder does) still shows its live preview card. The window stays
+// minimized and the tray menu and restore paths work as in hideToTray.
+func (a *app) keepMinimizedInTray() bool {
+	if !a.makeTray() {
+		return false
+	}
+	if a.searchInline != nil {
+		a.release(a.searchInline)
+	}
+	a.setPip(false)
 	if err := a.flushSettings(); err != nil {
 		log.Printf("settings: flush on hide to tray: %v", err)
 	}
