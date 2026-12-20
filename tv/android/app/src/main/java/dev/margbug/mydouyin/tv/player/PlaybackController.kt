@@ -20,7 +20,6 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -362,6 +361,7 @@ class PlaybackController(
         if (!switching && !endedFired) reportProgress(flush = true)
         // Media3 fixes the codec selector when the player is built.
         if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround ||
+            useMstarRenderer(this.session) != useMstarRenderer(session) ||
             builtSoftwareVideo != session.decodesInSoftware
         ) {
             player?.let(::releasePlayer)
@@ -1044,7 +1044,11 @@ class PlaybackController(
 
     private var loudnessProcessor: LoudnessAudioProcessor? = null
 
-    private fun buildRenderersFactory() = object : DefaultRenderersFactory(context) {
+    private fun useMstarRenderer(s: PlaySession?) =
+        isTv && android.os.Build.VERSION.SDK_INT == 26 && s != null && !s.isLive &&
+            s.source == Mode.HONGGUO && s.streamKind == StreamType.PROGRESSIVE
+
+    private fun buildRenderersFactory() = object : TvRenderersFactory(context, useMstarRenderer(session)) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enablePlaybackParams: Boolean): DefaultAudioSink {
             // A previous player can still reset its sink after release times out.
             val processor = LoudnessAudioProcessor()
