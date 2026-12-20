@@ -42,7 +42,7 @@ class ShortCoverGrid813Test {
             assertEquals(2, feedGridColumns(Mode.BILI, width, 0.dp, Aspect.LANDSCAPE, false, false, false, 16.dp))
         }
         assertEquals(2, feedGridColumns(Mode.DOUYIN, 299.dp, 0.dp, Aspect.VERTICAL, false, false, false, 16.dp))
-        assertEquals(6, feedGridColumns(Mode.DOUYIN, 960.dp, 0.dp, Aspect.VERTICAL, true, false, false, 16.dp))
+        assertEquals(4, feedGridColumns(Mode.DOUYIN, 960.dp, 0.dp, Aspect.VERTICAL, true, false, false, 16.dp))
         val tablet = feedGridColumns(Mode.DOUYIN, 800.dp, 0.dp, Aspect.VERTICAL, false, false, false, 16.dp)
         assertEquals(tablet, feedGridColumns(Mode.DOUYIN, 800.dp, 0.dp, Aspect.VERTICAL, false, false, false, 16.dp, shortCoversLarge = true))
     }

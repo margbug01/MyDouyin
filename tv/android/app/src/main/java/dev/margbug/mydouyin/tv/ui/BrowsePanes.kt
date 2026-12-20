@@ -365,7 +365,7 @@ internal fun feedGridColumns(
 ): Int = when {
     mode == Mode.HONGGUO -> hongguoColumns(width - inset * 2, isTv, hongguoList)
     mode == Mode.YOUTUBE && youtubeList -> 1
-    isTv -> if (aspect == Aspect.LANDSCAPE) 4 else 6
+    isTv -> 4
     aspect == Aspect.VERTICAL && !shortCoversLarge && width >= DenseShortGridMinWidth && width < CompactTouchWidth -> 3
     else -> touchGridColumns(width, aspect, spacing)
 }
