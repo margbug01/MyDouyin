@@ -21,9 +21,10 @@ const chatCookie = "yyuid=1234567; udb_passdata=PASS; udb_biztoken=BIZ; guid=G1"
 // cookie check with validate and sendMessage with status/toast, and keeps
 // what it was sent.
 type fakeHuyaSocket struct {
-	validate int64
-	status   int64
-	toast    string
+	validate  int64
+	status    int64
+	toast     string
+	sendEmpty bool
 
 	mu     sync.Mutex
 	verify tarsFields // WSVerifyCookieReq
@@ -74,6 +75,12 @@ func (f *fakeHuyaSocket) serve(w http.ResponseWriter, r *http.Request) {
 			rsp = tarsWriteStruct(rsp, 1, nil)
 			rsp = TarsWriteStr(rsp, 2, f.toast)
 			f.mu.Unlock()
+			if f.sendEmpty {
+				empty := encodeWup("liveui", "sendMessage", "tRsp", nil, 1)
+				if err := conn.Write(r.Context(), websocket.MessageBinary, wsCommand(wsCmdWupRsp, empty)); err != nil {
+					return
+				}
+			}
 			out := wsCommand(wsCmdWupRsp, encodeWup("liveui", "sendMessage", "tRsp", tarsWriteStruct(nil, 0, rsp), 1))
 			_ = conn.Write(r.Context(), websocket.MessageBinary, out)
 			continue
@@ -162,6 +169,14 @@ func TestHuyaSendChatFailures(t *testing.T) {
 		var rej *live.ChatRejected
 		if !errors.As(err, &rej) || rej.Code != 5 || rej.Msg != "您已被禁言" {
 			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("missing status before rejection", func(t *testing.T) {
+		p := newChatProvider(t, &fakeHuyaSocket{sendEmpty: true, status: 5}, chatCookie)
+		_, err := p.SendChat(t.Context(), "10188", "hi")
+		var rej *live.ChatRejected
+		if !errors.As(err, &rej) || rej.Code != 5 {
+			t.Fatalf("expected rejection after incomplete receipt, got %v", err)
 		}
 	})
 	t.Run("signed out", func(t *testing.T) {

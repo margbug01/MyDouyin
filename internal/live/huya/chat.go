@@ -251,7 +251,10 @@ func decodeChatReply(frame []byte) (verified *bool, sent *sendReply) {
 		tarsReadFields(tarsReadBytesMap(buf)["tRsp"], &wrap)
 		body, _ := wrap.getBytes(0)
 		tarsReadFields(body, &rsp)
-		status, _ := rsp.getInt(0)
+		status, ok := rsp.getInt(0)
+		if !ok {
+			return nil, nil
+		}
 		toast, _ := rsp.getStr(2)
 		return nil, &sendReply{status: int(status), toast: strings.TrimSpace(toast)}
 	}
