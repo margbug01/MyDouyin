@@ -71,6 +71,7 @@ type liveCell struct {
 
 	pl               players
 	surface          nativeSurface
+	rotation         videoRotation // this cell's own picture orientation
 	videoFit         string      // "contain" or "cover"
 	zoom             dyZoomState // Ctrl/Cmd+Wheel or a pinch, panned by a drag (#933)
 	activeURL        string
@@ -2351,6 +2352,10 @@ func (a *app) liveCellPane(c *ui.Context, l *liveApp, slotIdx int) {
 
 func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey string) {
 	slotIdx, hasRoom, lw := cell.idx, cell.hasRoom(), cell.owner
+	// Each cell keeps its own orientation; hand it to the surface so the
+	// native layer and the UI fallback both show the picture turned (#live-rotate).
+	cell.surface.rotation = &cell.rotation
+	cell.surface.rotation.show(rotationTarget{item: cell, part: slotIdx}, cell.pl.vp)
 	inFullScreen := lw == nil && a.fullScreen() && hasRoom
 	stage := ui.Box(c.Key(paneKey + "-stage")).Grow(1).MinHeight(0).Clip()
 	bounds := stage.Bounds()
@@ -2935,6 +2940,15 @@ func (a *app) liveCellMenu(m *ui.Menu, slotIdx int) {
 		return
 	}
 	a.liveStreamMenu(m, cell)
+	if cell.pl.vp != nil {
+		m.Submenu(tl("画面方向"), func(m *ui.Menu) {
+			for _, o := range orientChoices {
+				if m.Item(tl(o.label)).Chosen() {
+					cell.rotation.change(o.do)
+				}
+			}
+		})
+	}
 	a.liveDelaySubmenu(m, cell)
 	m.Separator()
 	full := a.fullScreen()

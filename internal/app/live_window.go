@@ -52,6 +52,7 @@ func (l *liveApp) findBroadcastWindow(room liveChanDrag) *liveWindow {
 func (cell *liveCell) detachSurface() {
 	cell.surface.hide()
 	cell.surface = nativeSurface{}
+	cell.rotation = videoRotation{}
 	cell.menuOpen, cell.hud = "", hgStageHUD{}
 	cell.volumeRect, cell.volumeHeld = ui.Rect{}, false
 	cell.chatBox = ui.Handle{}
