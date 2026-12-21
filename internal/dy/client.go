@@ -45,7 +45,10 @@ type Client struct {
 	needAnon     atomic.Bool
 	cookieSaveMu sync.Mutex
 	savedCookies []byte       // last JSON written to cookies.json, to skip unchanged writes
-	web          Web          // the app's Douyin page, which writes go through (write.go)
+	verifyFpMu   sync.Mutex
+	verifyFpKey  string // mtime:size of cookies.json the cached value came from
+	verifyFpDisk string // s_v_web_id read straight from cookies.json
+	web          Web    // the app's Douyin page, which writes go through (write.go)
 	imSeq        atomic.Int32 // the IM requests' sequence
 	imRefreshFor string       // session whose next manual send needs fresh identity, under writeGate
 	refresh      atomic.Int32 // the feed's page, which two lists of it share
@@ -857,6 +860,46 @@ func (c *Client) cookieFilePath() (string, error) {
 	return cookieFile()
 }
 
+// diskVerifyFp reads s_v_web_id straight from cookies.json. The in-memory
+// login can be older than the file when the page renews cookies on disk, and
+// a made-up verifyFp makes /live/search/ return verify_check with no rooms.
+// Cache by mtime and size so the file is not parsed on every request.
+func (c *Client) diskVerifyFp() string {
+	// Only clients built by New/NewAt have an explicit configDir. Directly
+	// constructed test clients must not pick up the machine's real cookies.
+	if c.configDir == "" {
+		return ""
+	}
+	path := filepath.Join(c.configDir, "cookies.json")
+	st, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	key := strconv.FormatInt(st.ModTime().UnixNano(), 10) + ":" + strconv.FormatInt(st.Size(), 10)
+	c.verifyFpMu.Lock()
+	defer c.verifyFpMu.Unlock()
+	if c.verifyFpKey == key {
+		return c.verifyFpDisk
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var cookies []Cookie
+	if err := json.Unmarshal(raw, &cookies); err != nil {
+		return ""
+	}
+	value := ""
+	for _, ck := range cookies {
+		if ck.Name == "s_v_web_id" && ck.Value != "" {
+			value = ck.Value
+			break
+		}
+	}
+	c.verifyFpKey, c.verifyFpDisk = key, value
+	return value
+}
+
 // SignedIn reports whether the client holds a saved user login session.
 func (c *Client) SignedIn() bool {
 	if c == nil {
@@ -1053,6 +1096,15 @@ func (c *Client) callWithLoginContext(ctx context.Context, l login, method, path
 	if len(more) == 0 {
 		// A request signed with the ticket guard (guard.go) comes back empty with a made-up verifyFp.
 		fp := l.verifyFp
+		// The page can renew cookies.json after the in-memory login was built.
+		// Prefer the real device fingerprint on disk; a generated one makes
+		// /live/search/ answer verify_check with zero rooms (#1086).
+		if disk := c.diskVerifyFp(); disk != "" {
+			if path == liveSearchPath && disk != fp {
+				log.Print("dy: live search verifyFp refreshed from cookies.json")
+			}
+			fp = disk
+		}
 		if fp == "" {
 			fp = "verify_" + strconv.FormatInt(time.Now().UnixMilli(), 36) + "_" + randString(8, alnum) + "_" + randString(4, alnum) + "_" + randString(4, alnum) + "_" + randString(4, alnum) + "_" + randString(12, alnum)
 		}
