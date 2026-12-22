@@ -407,6 +407,86 @@ export function syncConfiguredOrigins(connOverride?: ActiveConnection | null, pr
   host.setConfiguredOrigins(origins);
 }
 
+export function extractHttpOrigin(raw: string): string {
+  try {
+    const u = new URL(raw);
+    if (u.protocol === "http:" || u.protocol === "https:") {
+      return u.origin;
+    }
+  } catch {
+    // ignore invalid URLs
+  }
+  return "";
+}
+
+// authorizeStreamOrigins lets the host media client fetch stream variants and
+// segments that an Emby server redirects to or lists on CDN hosts. The origins
+// come from the user's own Emby PlaybackInfo/HLS playlist; they are kept as
+// pending origins (in memory) until the next playback resolution.
+export async function authorizeStreamOrigins(urls: string[], token: string): Promise<void> {
+  const origins: string[] = [];
+  const add = (raw: string) => {
+    const origin = extractHttpOrigin(raw);
+    if (origin && !origins.includes(origin)) {
+      origins.push(origin);
+    }
+  };
+  try {
+    for (const existing of host.configuredOrigins() || []) {
+      add(existing);
+    }
+  } catch {
+    // ignore
+  }
+
+  const fetchedKeys = new Set<string>();
+  for (const target of urls) {
+    add(target);
+    if (!/\.m3u8(\?|$)/i.test(target)) {
+      continue;
+    }
+    let key = target;
+    try {
+      const u = new URL(target);
+      key = `${u.origin}${u.pathname}`;
+    } catch {
+      // keep full URL as key
+    }
+    if (fetchedKeys.has(key)) {
+      continue;
+    }
+    fetchedKeys.add(key);
+    try {
+      const resp = await fetch(target, { headers: buildEmbyHeaders(token) });
+      if (!resp.ok) {
+        continue;
+      }
+      const text = await resp.text();
+      const matches = text.match(/https?:\/\/[^\s"'<>]+/g) || [];
+      for (const m of matches) {
+        add(m);
+      }
+      const attrRegex = /URI="([^"]+)"/g;
+      for (let m = attrRegex.exec(text); m; m = attrRegex.exec(text)) {
+        const uri = m[1];
+        if (/^https?:\/\//i.test(uri)) {
+          add(uri);
+        }
+      }
+    } catch {
+      // Best-effort: if the playlist cannot be read, existing origin rules still apply.
+    }
+  }
+  if (origins.length === 0) {
+    return;
+  }
+  try {
+    host.setPendingOrigins(origins);
+  } catch {
+    // Hosts without dynamic origin support keep the committed origin rules.
+  }
+}
+
 export function disconnectAll(): void {
   setActiveConn(null);
   setDraftConn(null);

@@ -378,6 +378,11 @@ func newMockEmbyServer(t *testing.T, prefix string) (*httptest.Server, *mockEmby
 			})
 			return
 
+		case strings.HasSuffix(p, "/master.m3u8"):
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = io.WriteString(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=8000000\nhttps://cdn.example.test/ep/master.m3u8\n")
+			return
+
 		case strings.HasPrefix(p, "/Items/") && strings.HasSuffix(p, "/Similar"):
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"Items": []map[string]any{movieSparse},
@@ -1057,6 +1062,9 @@ func TestEmbyEndToEndWorkflow(t *testing.T) {
 	}
 	if stream.URLKind != "mkv" || !strings.Contains(stream.StreamURL, "/videos/mov_dune/stream.mkv") || !strings.Contains(stream.StreamURL, "MediaSourceId=ms_4k") {
 		t.Fatalf("expected 4K DirectPlay MKV stream first, got kind=%q url=%q", stream.URLKind, stream.StreamURL)
+	}
+	if auth, ok := inst.(OriginAuthorizer); !ok || !auth.IsConfiguredOrigin(&url.URL{Scheme: "https", Host: "cdn.example.test"}) {
+		t.Fatalf("expected HLS CDN playlist origin to be authorized for playback")
 	}
 	if stream.ResumePositionSec != 1800 || stream.DurationSec != 9960 || stream.PlaySessionID != "ps_session_9001" || stream.MediaSourceID != "ms_4k" {
 		t.Fatalf("unexpected playback session/resume metadata: %+v", stream)

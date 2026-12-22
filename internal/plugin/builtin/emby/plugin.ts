@@ -4,6 +4,7 @@ import {
   ActiveConnection,
   apiRoot,
   AuthMode,
+  authorizeStreamOrigins,
   backdropUrl,
   buildApiUrl,
   buildEmbyHeaders,
@@ -2040,6 +2041,8 @@ async function resolvePlaybackInternal(episodeToken: string, preferredProviderID
     const exact = lines.find((l) => l.provider_id === pref || l.id === pref);
     if (exact) selectedLine = exact;
   }
+
+  await authorizeStreamOrigins([...lines.map((l) => l.url), selectedLine.url], token);
 
   let prevToken = "";
   let nextToken = "";
