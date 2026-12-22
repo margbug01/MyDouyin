@@ -486,6 +486,7 @@ func (a *app) pluginNotePanel(c *ui.Context, p *pluginApp, key string, card plug
 				rawText(c, name).FontSize(16).FontWeight(500).TextColor(onOff(hovered, pal.strong, pal.text)).SingleLine().Shrink(1).MinWidth(0)
 			})
 			ui.Box(c).Grow(1)
+			a.localBookmarkPill(c, key+"-local-fav", pluginNoteBookmarkItem(p, card, detail, st), 32, false)
 			if st != nil && p.hasCap(plugin.CapInteract) {
 				following := st.social.Following
 				label := onOff(following, "已关注", "关注")

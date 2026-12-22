@@ -8,10 +8,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -73,11 +76,15 @@ type scriptInstance struct {
 	hist     *HistoryStore
 	compiled *compiledPlugin
 	net      *pluginNetHost
+	secrets  *secretStore
 
-	kvMu  sync.RWMutex
-	kv    map[string]string
-	cache []cacheEntry // least recently used first
-	loads sync.Map     // cache key -> chan struct{}
+	kvMu         sync.RWMutex
+	kv           map[string]string
+	kvProfileDir string
+	kvFileName   string
+	kvLoaded     bool
+	cache        []cacheEntry // least recently used first
+	loads        sync.Map     // cache key -> chan struct{}
 
 	legacyHostConfig bool
 
@@ -89,15 +96,26 @@ type scriptInstance struct {
 	closed    bool
 }
 
+func kvFileNameFor(pluginID string) string {
+	id := strings.TrimSpace(pluginID)
+	if id == "" {
+		return ""
+	}
+	return id + "-kv.json"
+}
+
 func newScriptInstance(m Manifest, cfg RuntimeConfig, hist *HistoryStore, compiled *compiledPlugin) (*scriptInstance, error) {
 	if compiled == nil {
 		return nil, errors.New("plugin: nil compiled module")
 	}
 	inst := &scriptInstance{
-		manifest: m,
-		hist:     hist,
-		compiled: compiled,
-		kv:       map[string]string{},
+		manifest:     m,
+		hist:         hist,
+		compiled:     compiled,
+		secrets:      newSecretStore(m.ID, cfg.ProfileDir),
+		kv:           map[string]string{},
+		kvProfileDir: strings.TrimSpace(cfg.ProfileDir),
+		kvFileName:   kvFileNameFor(m.ID),
 	}
 	netHost, err := newPluginNetHost(m, cfg, func(isAuth bool) {
 		if isAuth {
@@ -127,7 +145,28 @@ func (s *scriptInstance) Reconfigure(cfg RuntimeConfig) error {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = s.manifest.Network.BaseURL
 	}
-	return s.net.applyConfig(cfg)
+	if err := s.net.applyConfig(cfg); err != nil {
+		return err
+	}
+	s.secrets.reconfigure(cfg.ProfileDir)
+	s.reconfigureKV(cfg.ProfileDir)
+	return nil
+}
+
+func (s *scriptInstance) scrubSecrets(text string) string {
+	if s == nil {
+		return text
+	}
+	return s.secrets.scrub(text)
+}
+
+// IsConfiguredOrigin implements OriginAuthorizer for plugins declaring
+// Manifest.Network.AllowConfiguredOrigins.
+func (s *scriptInstance) IsConfiguredOrigin(u *url.URL) bool {
+	if s == nil || s.net == nil {
+		return false
+	}
+	return s.net.isConfiguredOrigin(u)
 }
 
 func (s *scriptInstance) workerIdleTTL() time.Duration {
@@ -271,23 +310,128 @@ func (s *scriptInstance) beginLoad(w *runtimeWorker, key string) error {
 	}
 }
 
+func (s *scriptInstance) reconfigureKV(profileDir string) {
+	newDir := strings.TrimSpace(profileDir)
+	s.kvMu.Lock()
+	if newDir != s.kvProfileDir {
+		s.kvProfileDir = newDir
+		s.kvLoaded = false
+		for k := range s.kv {
+			if !strings.HasPrefix(k, "__") {
+				delete(s.kv, k)
+			}
+		}
+	}
+	s.kvMu.Unlock()
+}
+
+func (s *scriptInstance) ensureKVLoadedLocked() {
+	if s.kvLoaded {
+		return
+	}
+	s.kvLoaded = true
+	if s.kvProfileDir == "" || s.kvFileName == "" {
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(s.kvProfileDir, s.kvFileName))
+	if err != nil {
+		return
+	}
+	var disk map[string]string
+	if json.Unmarshal(raw, &disk) != nil {
+		return
+	}
+	for k, v := range disk {
+		if k == "" || strings.HasPrefix(k, "__") {
+			continue
+		}
+		s.kv[k] = v
+	}
+}
+
+func (s *scriptInstance) saveKVLocked() error {
+	if s.kvProfileDir == "" || s.kvFileName == "" {
+		return nil
+	}
+	persisted := make(map[string]string, len(s.kv))
+	for k, v := range s.kv {
+		if k == "" || strings.HasPrefix(k, "__") {
+			continue
+		}
+		persisted[k] = v
+	}
+	path := filepath.Join(s.kvProfileDir, s.kvFileName)
+	if len(persisted) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	raw, err := json.MarshalIndent(persisted, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic0600(path, raw)
+}
+
 func (s *scriptInstance) kvGet(key string) (string, bool) {
+	if strings.HasPrefix(key, "__") {
+		s.kvMu.RLock()
+		val, ok := s.kv[key]
+		s.kvMu.RUnlock()
+		return val, ok
+	}
 	s.kvMu.RLock()
-	val, ok := s.kv[key]
+	if s.kvLoaded {
+		val, ok := s.kv[key]
+		s.kvMu.RUnlock()
+		return val, ok
+	}
 	s.kvMu.RUnlock()
+
+	s.kvMu.Lock()
+	s.ensureKVLoadedLocked()
+	val, ok := s.kv[key]
+	s.kvMu.Unlock()
 	return val, ok
 }
 
 func (s *scriptInstance) kvSet(key, val string) {
+	_ = s.kvSetPersist(key, val)
+}
+
+func (s *scriptInstance) kvSetPersist(key, val string) error {
 	s.kvMu.Lock()
+	defer s.kvMu.Unlock()
+	if strings.HasPrefix(key, "__") {
+		s.kv[key] = val
+		return nil
+	}
+	s.ensureKVLoadedLocked()
+	if cur, exists := s.kv[key]; exists && cur == val {
+		return nil
+	}
 	s.kv[key] = val
-	s.kvMu.Unlock()
+	return s.saveKVLocked()
 }
 
 func (s *scriptInstance) kvDelete(key string) {
+	_ = s.kvDeletePersist(key)
+}
+
+func (s *scriptInstance) kvDeletePersist(key string) error {
 	s.kvMu.Lock()
+	defer s.kvMu.Unlock()
+	if strings.HasPrefix(key, "__") {
+		delete(s.kv, key)
+		return nil
+	}
+	s.ensureKVLoadedLocked()
+	if _, exists := s.kv[key]; !exists {
+		return nil
+	}
 	delete(s.kv, key)
-	s.kvMu.Unlock()
+	return s.saveKVLocked()
 }
 
 func (s *scriptInstance) acquireWorker() (*runtimeWorker, error) {
@@ -376,7 +520,7 @@ func (s *scriptInstance) newWorker() (*runtimeWorker, error) {
 		return err
 	})
 	if loadErr != nil {
-		cleanErr := sanitizeJSError(rt, rethrow, loadErr, nil)
+		cleanErr := sanitizeJSError(rt, rethrow, loadErr, nil, s.secrets)
 		w.close()
 		return nil, fmt.Errorf("plugin %s: load failed: %w", s.manifest.ID, cleanErr)
 	}
@@ -544,14 +688,99 @@ func (s *scriptInstance) hostGlobals(w *runtimeWorker) map[string]any {
 			}
 			valArg := moejs.Arg(args, 1)
 			if valArg.IsNullish() {
-				s.kvDelete(key)
+				if err := s.kvDeletePersist(key); err != nil {
+					return moejs.Undefined(), err
+				}
 				return moejs.Undefined(), nil
 			}
 			val, err := jsArgToString(r, args, 1)
 			if err != nil {
 				return moejs.Undefined(), err
 			}
-			s.kvSet(strings.Clone(key), strings.Clone(val))
+			if err := s.kvSetPersist(strings.Clone(key), strings.Clone(val)); err != nil {
+				return moejs.Undefined(), err
+			}
+			return moejs.Undefined(), nil
+		}),
+		"secretGet": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			key, err := jsArgToString(r, args, 0)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			if val, ok := s.secrets.get(key); ok {
+				return moejs.String(val), nil
+			}
+			return moejs.Undefined(), nil
+		}),
+		"secretSet": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			key, err := jsArgToString(r, args, 0)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			if key == "" {
+				return moejs.Undefined(), nil
+			}
+			valArg := moejs.Arg(args, 1)
+			if valArg.IsNullish() {
+				if err := s.secrets.delete(key); err != nil {
+					return moejs.Undefined(), err
+				}
+				return moejs.Undefined(), nil
+			}
+			val, err := jsArgToString(r, args, 1)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			if err := s.secrets.set(strings.Clone(key), strings.Clone(val)); err != nil {
+				return moejs.Undefined(), err
+			}
+			return moejs.Undefined(), nil
+		}),
+		"secretDelete": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			key, err := jsArgToString(r, args, 0)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			if err := s.secrets.delete(key); err != nil {
+				return moejs.Undefined(), err
+			}
+			return moejs.Undefined(), nil
+		}),
+		"configuredOrigins": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+			return r.FromGo(s.net.origins.listCommitted())
+		}),
+		"setConfiguredOrigins": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			if !s.manifest.Network.AllowConfiguredOrigins {
+				return moejs.Undefined(), fmt.Errorf("plugin %s: allowConfiguredOrigins is not enabled", s.manifest.ID)
+			}
+			var origins []string
+			if arg := moejs.Arg(args, 0); !arg.IsNullish() {
+				if err := w.rt.UnmarshalWith(arg, &origins, pluginDecodeOpts); err != nil {
+					return moejs.Undefined(), err
+				}
+			}
+			if err := s.net.origins.setCommitted(origins); err != nil {
+				return moejs.Undefined(), err
+			}
+			return moejs.Undefined(), nil
+		}),
+		"setPendingOrigins": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			if !s.manifest.Network.AllowConfiguredOrigins {
+				return moejs.Undefined(), fmt.Errorf("plugin %s: allowConfiguredOrigins is not enabled", s.manifest.ID)
+			}
+			var origins []string
+			if arg := moejs.Arg(args, 0); !arg.IsNullish() {
+				if err := w.rt.UnmarshalWith(arg, &origins, pluginDecodeOpts); err != nil {
+					return moejs.Undefined(), err
+				}
+			}
+			if err := s.net.origins.setPending(origins); err != nil {
+				return moejs.Undefined(), err
+			}
+			return moejs.Undefined(), nil
+		}),
+		"clearPendingOrigins": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+			s.net.origins.clearPending()
 			return moejs.Undefined(), nil
 		}),
 		"getCookieHeader": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
@@ -714,7 +943,7 @@ func (s *scriptInstance) callHook(
 	}
 
 	if runErr != nil {
-		cleanErr := sanitizeJSError(w.rt, w.rethrowFn, runErr, ctx)
+		cleanErr := sanitizeJSError(w.rt, w.rethrowFn, runErr, ctx, s.secrets)
 		hasRet = false
 		retVal = moejs.Undefined()
 		s.releaseWorker(w, poisoned)
@@ -732,7 +961,7 @@ func (s *scriptInstance) callHook(
 			if rerr == nil {
 				rerr = errors.New("plugin: promise rejected")
 			}
-			cleanErr := sanitizeJSError(w.rt, w.rethrowFn, rerr, ctx)
+			cleanErr := sanitizeJSError(w.rt, w.rethrowFn, rerr, ctx, s.secrets)
 			hasRet = false
 			retVal = moejs.Undefined()
 			s.releaseWorker(w, poisoned)
@@ -756,7 +985,7 @@ func (s *scriptInstance) callHook(
 			if errors.As(decodeErr, &de) {
 				poisoned = true
 			}
-			decodeErr = sanitizeJSError(w.rt, w.rethrowFn, decodeErr, ctx)
+			decodeErr = sanitizeJSError(w.rt, w.rethrowFn, decodeErr, ctx, s.secrets)
 		}
 	}
 
@@ -766,7 +995,7 @@ func (s *scriptInstance) callHook(
 	return decodeErr
 }
 
-func sanitizeJSError(rt *moejs.Runtime, _ moejs.Value, err error, ctx context.Context) error {
+func sanitizeJSError(rt *moejs.Runtime, _ moejs.Value, err error, ctx context.Context, secrets *secretStore) error {
 	if err == nil {
 		return nil
 	}
@@ -776,12 +1005,21 @@ func sanitizeJSError(rt *moejs.Runtime, _ moejs.Value, err error, ctx context.Co
 	if errors.Is(err, moejs.ErrMemoryLimit) {
 		return err
 	}
+	scrub := func(s string) string {
+		if secrets == nil {
+			return s
+		}
+		return secrets.scrub(s)
+	}
 	var ie *moejs.InterruptedError
 	if errors.As(err, &ie) {
 		if ctx != nil && ctx.Err() != nil {
 			if cause := context.Cause(ctx); cause != nil && !errors.Is(err, cause) {
 				return cause
 			}
+		}
+		if raw := err.Error(); scrub(raw) != raw {
+			return errors.New(scrub(raw))
 		}
 		return err
 	}
@@ -820,7 +1058,17 @@ func sanitizeJSError(rt *moejs.Runtime, _ moejs.Value, err error, ctx context.Co
 				}
 			}
 		}
+		msg = scrub(msg)
+		full = scrub(full)
 		if unwrapped != nil {
+			rawUnwrapped := unwrapped.Error()
+			scrubbedUnwrapped := scrub(rawUnwrapped)
+			if scrubbedUnwrapped != rawUnwrapped {
+				if msg != "" {
+					return errors.New(msg + ": " + scrubbedUnwrapped)
+				}
+				return errors.New(scrubbedUnwrapped)
+			}
 			if msg != "" {
 				return fmt.Errorf("%s: %w", msg, unwrapped)
 			}
@@ -834,6 +1082,9 @@ func sanitizeJSError(rt *moejs.Runtime, _ moejs.Value, err error, ctx context.Co
 
 	if ctx != nil && ctx.Err() != nil {
 		return context.Cause(ctx)
+	}
+	if raw := err.Error(); scrub(raw) != raw {
+		return errors.New(scrub(raw))
 	}
 	return err
 }
@@ -1361,4 +1612,19 @@ func (s *scriptInstance) CallAction(ctx context.Context, actionID string, payloa
 		s.cached("", &empty)
 	}
 	return cloneActionResult(out), nil
+}
+
+// ReportPlayProgress implements PlayProgressReporter when the plugin exports
+// reportPlayProgress.
+func (s *scriptInstance) ReportPlayProgress(ctx context.Context, ev PlayProgressEvent) error {
+	if !s.compiled.hooks.reportPlayProgress.ok {
+		return ErrUnsupported
+	}
+	return s.callHook(ctx, s.compiled.hooks.reportPlayProgress, func(rt *moejs.Runtime) ([]moejs.Value, error) {
+		arg, err := rt.FromGo(ev)
+		if err != nil {
+			return nil, err
+		}
+		return []moejs.Value{arg}, nil
+	}, nil)
 }

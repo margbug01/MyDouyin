@@ -3962,7 +3962,7 @@ func (a *app) xmAlbumCard(c *ui.Context, x *xmApp, al xm.Album, rankNum int) ui.
 func (a *app) xmCoverImage(c *ui.Context, x *xmApp, coverURL, title string, maxEdge int) {
 	if x != nil && x.img != nil && strings.TrimSpace(coverURL) != "" {
 		if bmp := x.img.getSized(xm.NormalizeImageURL(coverURL), maxEdge); bmp != nil {
-			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 			return
 		}
 	}

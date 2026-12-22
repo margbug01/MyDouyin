@@ -568,12 +568,9 @@ func feedImageButtonLabel(idx, total int) string {
 	return fmt.Sprintf(tl("查看图片 %d/%d"), idx+1, total)
 }
 
-func (a *app) pluginFeedEnsureQState(p *pluginApp, qid string) *pluginFeedQState {
+func (a *app) pluginFeedEnsureQDetail(p *pluginApp, qid string) *pluginFeedQState {
 	qs := p.feedQState(qid)
-	if !qs.answers.loaded && !qs.answers.loading && qs.answers.err == "" {
-		a.pluginFeedLoadPage(p, qs.answers, plugin.BrowseQuery{Filters: map[string]string{"list": qid}}, false)
-	}
-	if qs.detail == nil && !qs.loading && qs.err == "" && p.inst != nil {
+	if qs.detail == nil && !qs.loading && qs.err == "" && p.inst != nil && p.hasCap(plugin.CapDetail) {
 		qs.loading = true
 		qs.gen++
 		gen := qs.gen
@@ -594,6 +591,14 @@ func (a *app) pluginFeedEnsureQState(p *pluginApp, qid string) *pluginFeedQState
 				qs.detail = &det
 			})
 		}()
+	}
+	return qs
+}
+
+func (a *app) pluginFeedEnsureQState(p *pluginApp, qid string) *pluginFeedQState {
+	qs := a.pluginFeedEnsureQDetail(p, qid)
+	if !qs.answers.loaded && !qs.answers.loading && qs.answers.err == "" {
+		a.pluginFeedLoadPage(p, qs.answers, plugin.BrowseQuery{Filters: map[string]string{"list": qid}}, false)
 	}
 	return qs
 }
@@ -1688,9 +1693,7 @@ func (a *app) pluginFeedSplitWorkspace(c *ui.Context, p *pluginApp, prefix strin
 				}
 			}
 		} else if strings.HasPrefix(selCard.WorkID, "question:") {
-			if p.feed.qStates != nil {
-				qState = p.feed.qStates[selCard.WorkID]
-			}
+			qState = a.pluginFeedEnsureQDetail(p, selCard.WorkID)
 			if src.isDrill && len(src.items) > 1 {
 				for i, it := range src.items {
 					if it.ID == selCard.ID {
@@ -1730,12 +1733,20 @@ func (a *app) pluginFeedSplitWorkspace(c *ui.Context, p *pluginApp, prefix strin
 
 			// 2. RIGHT PANE: Full Reading Canvas + Minimal Sticky Bottom Bar
 			if showReader {
+				readerW := availW - 2
+				if showList && !isNarrow {
+					readerW -= listW + 1
+				}
+				if dockedComments && hasSel {
+					readerW -= cmW + 1
+				}
+				readerW = max(float32(160), readerW)
 				ui.Column(c.Key(prefix + "-right")).Grow(1).MinWidth(0).FillHeight().MinHeight(0).Background(feedBackdropColor()).Children(func() {
 					if !hasSel {
 						a.pluginFeedReaderPlaceholder(c, p, prefix+":empty", src)
 						return
 					}
-					a.pluginFeedReaderPane(c, p, prefix+":rd", src, selCard, readCard, qState, ansIdx, ansTotal)
+					a.pluginFeedReaderPane(c, p, prefix+":rd", src, selCard, readCard, qState, ansIdx, ansTotal, readerW)
 				})
 			}
 
@@ -1943,7 +1954,7 @@ func (a *app) pluginFeedListRow(c *ui.Context, p *pluginApp, key string, src fee
 				ui.Box(c).Size(thumbW, thumbH).Radius(6).Clip().Shrink(0).Background(pal.well).Margin(2, 0, 0, 0).Children(func() {
 					if p.img != nil {
 						if bmp := p.img.getSized(card.PosterURL, thumbEdge); bmp != nil {
-							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 						}
 					}
 					if card.ContentKind == "video" {
@@ -2052,6 +2063,7 @@ func (a *app) pluginFeedReaderPane(
 	selCard, readCard plugin.CatalogCard,
 	qState *pluginFeedQState,
 	ansIdx, ansTotal int,
+	readerW float32,
 ) {
 	s := p.uiScale()
 	availW := a.pluginFeedAvailW(c)
@@ -2082,7 +2094,8 @@ func (a *app) pluginFeedReaderPane(
 	}
 
 	sheetTitle := pluginFirstNonEmpty(selCard.Title, readCard.Title, readCard.ID)
-	if qState != nil && qState.detail != nil && qState.detail.Card.Title != "" {
+	if qState != nil && qState.detail != nil && qState.detail.Card.Title != "" &&
+		(strings.HasPrefix(selCard.ID, "question:") || selCard.Title == "") {
 		sheetTitle = qState.detail.Card.Title
 	}
 
@@ -2159,14 +2172,20 @@ func (a *app) pluginFeedReaderPane(
 
 	// 2. Scrollable Reading Sheet
 	padX := onOff(isNarrow, float32(12), float32(26))
+	sheetPadY := onOff(isNarrow, tlPx(18, s), tlPx(26, s))
+	sheetPadX := onOff(isNarrow, tlPx(16, s), tlPx(30, s))
 	ui.Scroll(c.Key(key+":scroll")).Grow(1).FillWidth().MinHeight(0).
 		Padding(onOff(isNarrow, float32(12), float32(20)), padX+barGutter, 28, padX).
 		TrackScroll(&p.feed.readerScroll).Children(func() {
 		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-			sheetW := min(tlPx(pluginFeedSheetMaxW, s), max(float32(300), availW-padX*2-barGutter))
-			ui.Column(c.Key(key+":sheet:"+readCard.ID)).FillWidth().MaxWidth(tlPx(pluginFeedSheetMaxW, s)).
-				Padding(onOff(isNarrow, tlPx(18, s), tlPx(26, s)), onOff(isNarrow, tlPx(16, s), tlPx(30, s))).
-				Gap(tlPx(14, s)).Radius(12).Background(pal.raised).Border(1, pal.hairline).Children(func() {
+			sheetW := min(tlPx(pluginFeedSheetMaxW, s), max(float32(120), readerW-padX*2-barGutter))
+			sheet := ui.Column(c.Key(key+":sheet:"+readCard.ID)).FillWidth().MaxWidth(tlPx(pluginFeedSheetMaxW, s)).
+				Padding(sheetPadY, sheetPadX).Gap(tlPx(14, s)).Radius(12).Background(pal.raised).Border(1, pal.hairline)
+			if bw := sheet.Bounds().W; bw > 0 {
+				sheetW = min(sheetW, bw)
+			}
+			contentW := max(float32(80), sheetW-sheetPadX*2-2)
+			sheet.Children(func() {
 				// Topic pills (when question detail is available)
 				if qState != nil && qState.detail != nil && len(qState.detail.Card.Genres) > 0 {
 					ui.Row(c).Gap(6).Wrap().Children(func() {
@@ -2214,7 +2233,7 @@ func (a *app) pluginFeedReaderPane(
 				}
 
 				// Question stats & expandable background description
-				a.pluginFeedReaderQuestionMeta(c, p, key+":qmeta", selCard, qState, drillQID, src)
+				a.pluginFeedReaderQuestionMeta(c, p, key+":qmeta", selCard, qState, drillQID, src, contentW)
 
 				ui.Box(c).Height(1).FillWidth().Background(pal.hairline)
 
@@ -2244,10 +2263,9 @@ func (a *app) pluginFeedReaderPane(
 				}
 
 				// Body by Content Kind
-				contentW := max(float32(260), sheetW-tlPx(60, s))
 				switch {
 				case isVideo:
-					a.pluginFeedVideoBody(c, p, key+":vid", readCard)
+					a.pluginFeedVideoBody(c, p, key+":vid", readCard, contentW)
 				case isGallery:
 					a.pluginFeedGalleryBody(c, p, key+":gal", readCard, contentW)
 				case isList:
@@ -2274,12 +2292,11 @@ func (a *app) pluginFeedReaderPane(
 					}
 				}
 
-				// Quiet bottom metadata footer
+				// Quiet bottom metadata caption (no extra nested divider line)
 				v := p.feedVote(readCard.ID)
 				votes := max(int64(0), int64(readCard.HeatValue)+v.delta)
 				if votes > 0 && !isList {
-					ui.Box(c).Height(1).FillWidth().Background(pal.hairline)
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Row(c).FillWidth().Padding(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 						rawText(c, fmt.Sprintf(tl("%s 人赞同"), feedFormatVoteCount(votes))).FontSize(12).TextColor(pal.faint)
 					})
 				}
@@ -2294,7 +2311,29 @@ func (a *app) pluginFeedReaderPane(
 	}
 }
 
-func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key string, selCard plugin.CatalogCard, qState *pluginFeedQState, drillQID string, src feedWorkspaceSource) {
+func feedParseAnswerCount(remarks string) int {
+	for _, part := range strings.Split(remarks, "·") {
+		p := strings.TrimSpace(part)
+		if !strings.Contains(p, "回答") {
+			continue
+		}
+		var digits strings.Builder
+		for _, r := range p {
+			if r >= '0' && r <= '9' {
+				digits.WriteRune(r)
+			}
+		}
+		if digits.Len() > 0 {
+			if n, err := strconv.Atoi(digits.String()); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key string, selCard plugin.CatalogCard, qState *pluginFeedQState, drillQID string, src feedWorkspaceSource, contentW float32) {
+	s := p.uiScale()
 	var followers, visits, qDesc string
 	var totalAns int
 	var qImages []plugin.GalleryImage
@@ -2302,6 +2341,9 @@ func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key stri
 		followers, visits = feedParseQuestionStats(qState.detail.EpisodeProgressText)
 		qDesc = strings.TrimSpace(qState.detail.Description)
 		totalAns = qState.detail.TotalEpisodeCount
+		if totalAns <= 0 {
+			totalAns = feedParseAnswerCount(qState.detail.Card.Remarks)
+		}
 		qImages = qState.detail.Images
 		if len(qImages) == 0 {
 			qImages = qState.detail.Card.Media
@@ -2309,6 +2351,12 @@ func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key stri
 	}
 	if qDesc == "" && strings.HasPrefix(selCard.ID, "question:") {
 		qDesc = strings.TrimSpace(selCard.Description)
+	}
+	if totalAns <= 0 && strings.HasPrefix(selCard.ID, "question:") {
+		totalAns = feedParseAnswerCount(selCard.Remarks)
+	}
+	if totalAns <= 0 && qState != nil && qState.answers != nil && len(qState.answers.items) > 0 {
+		totalAns = len(qState.answers.items)
 	}
 	if len(qImages) == 0 && strings.HasPrefix(selCard.ID, "question:") {
 		qImages = selCard.Media
@@ -2321,7 +2369,7 @@ func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key stri
 	}
 	hasQBody := qDesc != "" || len(qImgURLs) > 0
 	canDrill := drillQID != "" && !src.isDrill
-	if followers == "" && visits == "" && !hasQBody && !canDrill {
+	if followers == "" && visits == "" && totalAns <= 0 && !hasQBody && !canDrill {
 		return
 	}
 
@@ -2330,15 +2378,40 @@ func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key stri
 	}
 	descKey := pluginFirstNonEmpty(drillQID, selCard.ID)
 	expanded := p.feed.descExpanded[descKey]
+	needsExpand := len([]rune(qDesc)) > 80 || len(qImgURLs) > 0
+
+	// Question description (问题简介) shown directly below the question title.
+	if qDesc != "" && !expanded {
+		descEl := rawText(c, qDesc).FontSize(tlFont(13.5, s)).LineHeight(1.62).
+			TextColor(onOff(needsExpand, pal.muted, pal.text))
+		if needsExpand {
+			descEl.MaxLines(3)
+		} else {
+			descEl.Selectable()
+		}
+	}
 
 	ui.Row(c.Key(key + ":strip")).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
+		if canDrill {
+			lbl := tl("全部回答 ›")
+			db := ui.ButtonBase(c.Key(key + ":drill-btn")).Cursor(ui.CursorPointer).FocusRing(false).Label(rawStr(lbl))
+			db.Children(func() {
+				rawText(c, lbl).FontSize(12).FontWeight(500).TextColor(onOff(db.Hovered(), pal.accent, feedLinkColor())).SingleLine()
+			})
+			if db.Clicked() {
+				a.pluginFeedEnterDrill(p, drillQID, src.title, selCard)
+			}
+		}
+		if totalAns > 0 {
+			rawText(c, fmt.Sprintf(tl("%d 个回答"), totalAns)).FontSize(12).TextColor(feedMutedColor()).SingleLine()
+		}
 		if followers != "" {
 			rawText(c, followers+tl(" 人关注")).FontSize(12).TextColor(feedMutedColor()).SingleLine()
 		}
 		if visits != "" {
 			rawText(c, visits+tl(" 浏览")).FontSize(12).TextColor(feedMutedColor()).SingleLine()
 		}
-		if hasQBody {
+		if needsExpand {
 			lbl := onOff(expanded, "收起问题背景 ∧", "展开问题背景 ∨")
 			b := ui.ButtonBase(c.Key(key + ":desc-btn")).Cursor(ui.CursorPointer).FocusRing(false).Label(tl(lbl))
 			b.Children(func() {
@@ -2361,31 +2434,18 @@ func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key stri
 				a.openPluginPicViewer(p, qImgURLs, 0)
 			}
 		}
-		if canDrill {
-			lbl := tl("全部回答 ›")
-			if totalAns > 0 {
-				lbl = fmt.Sprintf(tl("全部 %d 个回答 ›"), totalAns)
-			}
-			db := ui.ButtonBase(c.Key(key + ":drill-btn")).Cursor(ui.CursorPointer).FocusRing(false).Label(rawStr(lbl))
-			db.Children(func() {
-				rawText(c, lbl).FontSize(12).FontWeight(500).TextColor(onOff(db.Hovered(), pal.accent, feedLinkColor())).SingleLine()
-			})
-			if db.Clicked() {
-				a.pluginFeedEnterDrill(p, drillQID, src.title, selCard)
-			}
-		}
 	})
 
 	if hasQBody && expanded {
-		s := p.uiScale()
 		ui.Column(c.Key(key+":desc-box")).FillWidth().Padding(10, 12).Gap(10).Radius(8).
 			Background(feedBackdropColor()).Border(1, pal.hairline).Children(func() {
 			if qDesc != "" {
-				rawText(c, qDesc).FontSize(13.5).LineHeight(1.65).TextColor(pal.text).Selectable()
+				rawText(c, qDesc).FontSize(tlFont(13.5, s)).LineHeight(1.65).TextColor(pal.text).Selectable()
 			}
 			if len(qImgURLs) > 0 {
-				thumbW := onOff(len(qImgURLs) == 1, tlPx(240, s), tlPx(136, s))
-				thumbH := onOff(len(qImgURLs) == 1, tlPx(160, s), tlPx(98, s))
+				descInnerW := max(float32(80), contentW-26)
+				thumbW := min(descInnerW, onOff(len(qImgURLs) == 1, tlPx(240, s), tlPx(136, s)))
+				thumbH := onOff(len(qImgURLs) == 1, thumbW*2/3, thumbW*98/136)
 				ui.Row(c.Key(key + ":desc-imgs")).Gap(8).Wrap().Children(func() {
 					for idx, u := range qImgURLs {
 						imgIdx, imgURL := idx, u
@@ -2397,7 +2457,7 @@ func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key stri
 							if p.img != nil {
 								fit := onOff(len(qImgURLs) == 1, ui.Contain, ui.Cover)
 								if bmp := p.img.getSized(imgURL, coverEdge); bmp != nil {
-									ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(fit).Transition(coverFade).PassThrough()
+									ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(fit).Transition(coverFadeFor(bmp)).PassThrough()
 								}
 							}
 						})
@@ -2414,14 +2474,15 @@ func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key stri
 	}
 }
 
-func (a *app) pluginFeedVideoBody(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard) {
+func (a *app) pluginFeedVideoBody(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, contentW float32) {
 	s := p.uiScale()
-	stage := ui.ButtonBase(c.Key(key + ":stage")).FillWidth().Height(tlPx(330, s)).Radius(10).Clip().
+	stageH := min(tlPx(330, s), max(tlPx(160, s), contentW*9/16))
+	stage := ui.ButtonBase(c.Key(key + ":stage")).FillWidth().Height(stageH).Radius(10).Clip().
 		Background(ui.Hex("#0D1017")).FocusRing(false).Label(tl("播放视频"))
 	stage.Children(func() {
 		if card.PosterURL != "" && p.img != nil {
 			if bmp := p.img.getSized(card.PosterURL, coverEdge); bmp != nil {
-				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 			}
 		}
 		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Background(ui.RGBA(0, 0, 0, 0.30)).Children(func() {
@@ -2473,11 +2534,11 @@ func (a *app) pluginFeedGalleryBody(c *ui.Context, p *pluginApp, key string, car
 	}
 
 	if len(urls) == 1 {
-		imgW := min(max(float32(240), contentW), tlPx(540, s))
-		imgH := tlPx(320, s)
+		imgW := min(max(float32(80), contentW), tlPx(540, s))
+		imgH := min(tlPx(320, s), max(tlPx(120, s), imgW*0.62))
 		if validImgs[0].Width > 0 && validImgs[0].Height > 0 {
 			ratio := float32(validImgs[0].Height) / float32(validImgs[0].Width)
-			imgH = min(tlPx(460, s), max(tlPx(160, s), imgW*ratio))
+			imgH = min(tlPx(460, s), max(tlPx(120, s), imgW*ratio))
 		}
 		imgBtn := ui.ButtonBase(c.Key(key + ":img:0")).Width(imgW).Height(imgH).Radius(10).Clip().
 			Background(pal.well).Cursor(ui.CursorPointer).FocusRing(false).Label(tl("查看图片"))
@@ -2485,7 +2546,7 @@ func (a *app) pluginFeedGalleryBody(c *ui.Context, p *pluginApp, key string, car
 		imgBtn.Children(func() {
 			if p.img != nil {
 				if bmp := p.img.getSized(urls[0], 960); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Contain).Transition(coverFade).PassThrough()
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Contain).Transition(coverFadeFor(bmp)).PassThrough()
 				}
 			}
 		})
@@ -2501,8 +2562,8 @@ func (a *app) pluginFeedGalleryBody(c *ui.Context, p *pluginApp, key string, car
 			cols = 2
 		}
 		const gap = float32(6)
-		gridW := min(max(float32(240), contentW), tlPx(540, s))
-		cellW := max(float32(84), (gridW-gap*float32(cols-1))/float32(cols))
+		gridW := min(max(float32(80), contentW), tlPx(540, s))
+		cellW := max(float32(48), (gridW-gap*float32(cols-1))/float32(cols))
 		cellH := onOff(cols == 2, cellW*0.78, cellW)
 		edge := onOff(cols == 2, 960, coverEdge)
 		ui.Column(c.Key(key + ":grid")).Gap(gap).Children(func() {
@@ -2519,7 +2580,7 @@ func (a *app) pluginFeedGalleryBody(c *ui.Context, p *pluginApp, key string, car
 						tile.Children(func() {
 							if p.img != nil {
 								if bmp := p.img.getSized(u, edge); bmp != nil {
-									ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade).PassThrough()
+									ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp)).PassThrough()
 								}
 							}
 						})
@@ -2613,7 +2674,7 @@ func (a *app) pluginFeedChapterContent(c *ui.Context, p *pluginApp, key string, 
 			break
 		}
 	}
-	maxImgW := max(260, contentW)
+	maxImgW := max(float32(80), contentW)
 	// One selection over all paragraphs so dragging selects across paragraphs.
 	ui.Column(c.Key(key + ":body")).FillWidth().Gap(tlPx(10, s)).Selectable().Children(func() {
 		for i, para := range ch.Paragraphs {
@@ -2623,7 +2684,7 @@ func (a *app) pluginFeedChapterContent(c *ui.Context, p *pluginApp, key string, 
 				imgW := min(maxImgW, tlPx(580, s))
 				imgH := imgW * 0.56
 				if im.Ratio > 0 {
-					imgH = min(tlPx(500, s), max(tlPx(120, s), imgW*float32(im.Ratio)))
+					imgH = min(tlPx(500, s), max(tlPx(100, s), imgW*float32(im.Ratio)))
 				}
 				lbl := feedImageButtonLabel(picIdx, len(imgURLs))
 				imgBtn := ui.ButtonBase(c.Key(fmt.Sprintf("%s:img:%d", key, i))).Width(imgW).Height(imgH).
@@ -2633,7 +2694,7 @@ func (a *app) pluginFeedChapterContent(c *ui.Context, p *pluginApp, key string, 
 				imgBtn.Children(func() {
 					if p.img != nil {
 						if bmp := p.img.getSized(imgURL, 960); bmp != nil {
-							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Contain).Transition(coverFade).PassThrough()
+							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Contain).Transition(coverFadeFor(bmp)).PassThrough()
 						}
 					}
 					if hovered {
@@ -3053,7 +3114,7 @@ func (a *app) pluginFeedCommentItem(c *ui.Context, p *pluginApp, key string, cm 
 				rs := cm.expanded[it.ID]
 				if rs != nil {
 					a.pluginReplyBlock(c, p, cm, it, rs)
-				} else if len(it.Replies) > 0 || it.ReplyCount > 0 {
+				} else if len(it.Replies) > 0 {
 					ui.Column(c.Key(key+":pre-reps")).FillWidth().Gap(8).Margin(4, 0, 0, 0).
 						Padding(8, 10).Radius(8).Background(feedBackdropColor()).Children(func() {
 						for _, rep := range it.Replies {
@@ -3062,6 +3123,11 @@ func (a *app) pluginFeedCommentItem(c *ui.Context, p *pluginApp, key string, cm 
 						if it.ReplyCount > int64(len(it.Replies)) || it.ReplyHasMore {
 							a.pluginReplyBlock(c, p, cm, it, nil)
 						}
+					})
+				} else if it.ReplyCount > 0 {
+					ui.Row(c.Key(key+":pre-exp")).FillWidth().Margin(2, 0, 0, 0).
+						AlignItems(ui.Center).Justify(ui.Start).Children(func() {
+						a.pluginReplyBlock(c, p, cm, it, nil)
 					})
 				}
 			})

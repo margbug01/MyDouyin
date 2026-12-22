@@ -1558,6 +1558,10 @@ func (a *app) collect(s *slot) {
 		a.toggleLocal(s, true)
 		return
 	}
+	if !a.signedIn && a.hub != nil {
+		a.toggleDouyinLocalBookmark(s)
+		return
+	}
 	if a.setSaved == nil {
 		return
 	}

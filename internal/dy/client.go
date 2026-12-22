@@ -3352,6 +3352,8 @@ type CollectedMix struct {
 	Mix
 	Cover, Author, AuthorID string
 	Total                   int
+	CurrentEpisode          int
+	HasUpdatedEpisode       int
 }
 
 // CollectedMixes pages through the signed-in account's saved series.
@@ -3372,10 +3374,15 @@ func (c *Client) CollectedMixes() Pager[CollectedMix] {
 					SecUID   string `json:"sec_uid"`
 				} `json:"author"`
 				Statis struct {
-					Updated int `json:"updated_to_episode"`
-					Total   int `json:"total_episode"`
+					Updated           int `json:"updated_to_episode"`
+					Total             int `json:"total_episode"`
+					CurrentEpisode    int `json:"current_episode"`
+					WatchedEpisode    int `json:"watched_episode"`
+					HasUpdatedEpisode int `json:"has_updated_episode"`
 				} `json:"statis"`
-				Total int `json:"total_episode"`
+				Total          int `json:"total_episode"`
+				CurrentEpisode int `json:"current_episode"`
+				WatchedEpisode int `json:"watched_episode"`
 			} `json:"mix_infos"`
 		}
 		q := fmt.Sprintf("cursor=%d&count=20", cursor)
@@ -3389,9 +3396,13 @@ func (c *Client) CollectedMixes() Pager[CollectedMix] {
 			}
 			seen[m.ID] = true
 			out = append(out, CollectedMix{
-				Mix:   Mix{ID: string(m.ID), Name: m.Name, Updated: m.Statis.Updated},
-				Cover: m.Cover.first(), Author: m.Author.Nickname, AuthorID: m.Author.SecUID,
-				Total: max(m.Total, m.Statis.Total),
+				Mix:               Mix{ID: string(m.ID), Name: m.Name, Updated: m.Statis.Updated},
+				Cover:             m.Cover.first(),
+				Author:            m.Author.Nickname,
+				AuthorID:          m.Author.SecUID,
+				Total:             max(m.Total, m.Statis.Total),
+				CurrentEpisode:    max(m.Statis.CurrentEpisode, m.Statis.WatchedEpisode, m.CurrentEpisode, m.WatchedEpisode),
+				HasUpdatedEpisode: m.Statis.HasUpdatedEpisode,
 			})
 		}
 		more := (r.HasMore == "1" || r.HasMore == "true") && r.Cursor != cursor && r.Cursor != 0

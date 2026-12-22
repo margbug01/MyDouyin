@@ -2041,7 +2041,7 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) 
 		}
 		cover.Children(func() {
 			if bmp := a.img.getSized(a.cardCover(p, v), coverEdge); bmp != nil && !pictureReady {
-				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 			}
 			if previewing {
 				a.mainVideo.video(c, s.vp, true, viewport, 10).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
@@ -6212,14 +6212,19 @@ func (a *app) searchPromptBar(c *ui.Context, p dy.SearchPrompt) {
 	})
 }
 
-// mixHead tops 合集: the series' name, how far it has come, and, opened
-// near a late episode, the way to its first.
+// mixHead tops 合集: the series' name, collect toggle, how far it has come,
+// how many episodes remain unwatched, and, opened near a late episode, the way
+// to its first.
 func (a *app) mixHead(c *ui.Context, sh *sheet) {
 	m, f := sh.v.Mix, sh.feed(sheetTabMix)
+	a.syncMixWatchedFromHub(sh.v)
+	vs, _, _, _ := f.videos()
+	st := a.mixStatusFor(m.ID, m.Updated, 0, 0, 0, vs)
 	ui.Column(c).Padding(12, 16, 6, 18).Gap(4).Children(func() {
 		title := onOff(m.Name != "", "合集 · "+m.Name, "合集")
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tl(title)).FontSize(15).FontWeight(700).TextColor(pal.strong).SingleLine().Grow(1).MinWidth(0)
+			a.mixCollectButton(c, "mix-collect", m.ID, func() { a.toggleMixCollectFromVideo(sh.v) })
 			if !a.isTikTok() && a.c != nil && m.ID != "" && ui.Link(c.Key("mix-download"), tl("缓存全部"), "").FontSize(13).TextColor(commentLinkInk()).Shrink(0).Clicked() {
 				pager := a.c.MixVideos(m.ID)
 				if m.IsSeries {
@@ -6228,18 +6233,38 @@ func (a *app) mixHead(c *ui.Context, sh *sheet) {
 				a.startDownloadBatch(title, pager)
 			}
 		})
-		if m.Updated <= 0 && f.startCursor <= 0 {
+		if m.Updated <= 0 && f.startCursor <= 0 && st.Total <= 0 {
 			return
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		showUnwatched := !a.isTikTok() && st.Total > 0
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			if m.Updated > 0 {
 				ui.Text(c, tl(fmt.Sprintf("更新至第 %d 集", m.Updated))).FontSize(12).TextColor(pal.faint).SingleLine().Shrink(1).MinWidth(0)
+			}
+			if showUnwatched && f.startCursor <= 0 {
+				if m.Updated > 0 {
+					ui.Text(c, "·").FontSize(12).TextColor(pal.faint).SingleLine().Shrink(0)
+				}
+				if st.Unwatched > 0 {
+					ui.Text(c, tl(fmt.Sprintf("还有 %d 集未看", st.Unwatched))).FontSize(12).FontWeight(500).TextColor(pal.accent).SingleLine().Shrink(0)
+				} else {
+					ui.Text(c, tl("已全部看完")).FontSize(12).TextColor(pal.faint).SingleLine().Shrink(0)
+				}
 			}
 			ui.Box(c).Grow(1)
 			if f.startCursor > 0 && ui.Link(c.Key("earlier"), tl("查看更早剧集（从第 1 集）"), "").FontSize(12).TextColor(commentLinkInk()).Shrink(0).Clicked() {
 				a.earlierEpisodes(sh)
 			}
 		})
+		if showUnwatched && f.startCursor > 0 {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				if st.Unwatched > 0 {
+					ui.Text(c, tl(fmt.Sprintf("还有 %d 集未看", st.Unwatched))).FontSize(12).FontWeight(500).TextColor(pal.accent).SingleLine().Shrink(0)
+				} else {
+					ui.Text(c, tl("已全部看完")).FontSize(12).TextColor(pal.faint).SingleLine().Shrink(0)
+				}
+			})
+		}
 	})
 }
 
@@ -6285,13 +6310,36 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 		if t == sheetTabMix && v.Mix.Episode > 0 {
 			lead = fmt.Sprintf("第 %d 集", v.Mix.Episode)
 		}
-		b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), lengthLabel(v), panelW, v.ID == sh.v.ID, func() {
-			subLine(c, lead, v.Likes)
-		})
+		var b ui.Element
+		if t == sheetTabMix {
+			vMix := v
+			if vMix.Mix.ID == "" {
+				vMix.Mix.ID = sh.v.Mix.ID
+			}
+			if vMix.Mix.Name == "" {
+				vMix.Mix.Name = sh.v.Mix.Name
+			}
+			watched := a.isMixEpisodeWatched(vMix)
+			b = a.mixSideRow(c, fmt.Sprint(i), vMix, lead, a.img.getSized(v.Cover, thumbEdge), lengthLabel(v), panelW, v.ID == sh.v.ID, watched)
+		} else {
+			b = sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), lengthLabel(v), panelW, v.ID == sh.v.ID, func() {
+				subLine(c, lead, v.Likes)
+			})
+		}
 		if b.Hovered() {
 			a.img.get(v.Poster) // what the stage shows until the video does
 		}
 		if b.Clicked() {
+			if t == sheetTabMix {
+				vMix := v
+				if vMix.Mix.ID == "" {
+					vMix.Mix.ID = sh.v.Mix.ID
+				}
+				if vMix.Mix.Name == "" {
+					vMix.Mix.Name = sh.v.Mix.Name
+				}
+				a.recordMixWatched(vMix)
+			}
 			a.playSheetVideo(sh, t, i)
 		}
 	}).Padding(4, 8, 0, 8)
@@ -7402,7 +7450,7 @@ func (a *app) chatSticker(c *ui.Context, sticker *dy.Sticker, label string, colo
 func (a *app) shareCover(c *ui.Context, b ui.Element, url string, w, h, mark float32) {
 	ui.Box(c).Size(w, h).Radius(8).Clip().Background(ui.RGBA(0, 0, 0, 0.35)).Children(func() {
 		if bmp := a.img.getSized(url, coverEdge); bmp != nil {
-			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 		}
 		pose := ui.Pose{}
 		if b.Hovered() {

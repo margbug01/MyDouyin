@@ -23,6 +23,9 @@ type dyDramaList struct {
 	msg, emptyText string
 	gen            int
 	gridList       ui.ListState
+	collectedMode  bool // true for 我的收藏短剧 & 我的收藏→合集收藏 (#1189)
+	episodeGrid    bool // true for mix/drama episode page with watched contrast (#1189)
+	syncedRev      int  // last dyMixStore revision merged into items (#1189)
 }
 
 func newDyDramaList(restart func() dy.Pager[dy.Drama], needLogin bool, emptyText string) *dyDramaList {
@@ -52,7 +55,17 @@ func (a *app) moreDramas(p *page) {
 			} else if len(items) == 0 {
 				dl.done = true
 			} else {
-				dl.items = append(dl.items, items...)
+				if dl.collectedMode {
+					dl.items = mergeUniqueDramas(dl.items, items)
+					a.sortCollectedMixes(dl.items)
+					if s := a.dyMixStore(); s != nil {
+						s.mu.Lock()
+						dl.syncedRev = s.rev
+						s.mu.Unlock()
+					}
+				} else {
+					dl.items = append(dl.items, items...)
+				}
 			}
 		})
 	}()
@@ -73,9 +86,18 @@ func (a *app) openDyDrama(d dy.Drama) {
 	if a.c == nil || d.ID == "" {
 		return
 	}
+	a.markMixSeen(d.ID, max(d.Updated, d.Total))
 	client, meta := a.c, d
 	restart := func() dy.Pager[dy.Video] { return client.DramaEpisodes(meta) }
-	epPage := &page{title: dramaTitle + firstNonEmptyStr(d.Title, d.ID), grid: true, covers: portraitCovers, next: restart(), restart: restart, dramaMeta: &meta}
+	epPage := &page{
+		title:     dramaTitle + firstNonEmptyStr(d.Title, d.ID),
+		grid:      true,
+		covers:    portraitCovers,
+		next:      restart(),
+		restart:   restart,
+		dramaMeta: &meta,
+		dramas:    &dyDramaList{episodeGrid: true},
+	}
 	a.open(epPage)
 	a.more(epPage)
 }
@@ -96,18 +118,7 @@ func dramaEpisodeBadge(d dy.Drama) string {
 }
 
 func (a *app) collectedDramasPager() dy.Pager[dy.Drama] {
-	if a.c == nil {
-		return nil
-	}
-	base := a.c.CollectedMixes()
-	return func() ([]dy.Drama, error) {
-		ms, err := base()
-		out := make([]dy.Drama, 0, len(ms))
-		for _, m := range ms {
-			out = append(out, dy.DramaFromCollectedMix(m))
-		}
-		return out, err
-	}
+	return a.collectedMixesPager()
 }
 
 // dyDramaBrowseHeader enhances the existing dyDockDrama (a.drama) page with
@@ -126,9 +137,8 @@ func (a *app) dyDramaBrowseHeader(c *ui.Context) {
 				}
 				return
 			}
-			needLogin := !a.signedIn && a.c != nil && !a.c.SignedIn()
-			a.drama.dramas = newDyDramaList(a.collectedDramasPager, needLogin, "暂无收藏的短剧")
-			if !needLogin {
+			a.drama.dramas = a.newCollectedMixesList("暂无收藏的短剧")
+			if !a.drama.dramas.needLogin {
 				a.moreDramas(a.drama)
 			}
 		})
@@ -140,6 +150,14 @@ func (a *app) dyDramaEpisodeHeader(c *ui.Context, p *page) {
 	if d == nil {
 		return
 	}
+	if p.dramas == nil {
+		p.dramas = &dyDramaList{episodeGrid: true}
+	}
+	loaded := make([]dy.Video, 0, len(p.list))
+	for _, s := range p.list {
+		loaded = append(loaded, s.v)
+	}
+	st := a.mixStatusFor(d.ID, d.Updated, d.Total, 0, 0, loaded)
 	ui.Row(c.Key("dy-drama-ep-head")).Padding(0, 24, 12, 24).Gap(14).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -147,13 +165,22 @@ func (a *app) dyDramaEpisodeHeader(c *ui.Context, p *page) {
 				ui.Box(c).Padding(2, 7).Radius(6).Background(pal.pillBg).Border(1, pal.pillBorder).Children(func() {
 					ui.Text(c, tl(dramaEpisodeBadge(*d))).FontSize(11.5).TextColor(pal.muted).SingleLine()
 				})
+				if st.Total > 0 {
+					if st.Unwatched > 0 {
+						ui.Text(c, tl(fmt.Sprintf("还有 %d 集未观看", st.Unwatched))).FontSize(12).FontWeight(600).TextColor(pal.accent).SingleLine()
+					} else {
+						ui.Text(c, tl("已全部看完")).FontSize(12).TextColor(pal.faint).SingleLine()
+					}
+				}
 			})
 			meta := strings.Trim(strings.Join([]string{onOff(d.Author != "", "@"+d.Author, ""), onOff(d.Plays > 0, count(int(d.Plays))+" 播放", "")}, " · "), " ·")
 			if meta != "" {
 				ui.Text(c, rawStr(meta)).FontSize(12).TextColor(pal.faint).SingleLine()
 			}
 		})
+		a.mixCollectButton(c, "dy-drama-collect", d.ID, func() { a.toggleMixCollectFromDrama(*d) })
 		if len(p.list) > 0 && ui.Button(c.Key("dy-drama-play-first"), tl("从第 1 集播放")).Clicked() {
+			a.recordMixWatched(p.list[0].v)
 			a.play(p, 0)
 		}
 	})
@@ -163,6 +190,13 @@ func (a *app) dyDramaGrid(c *ui.Context, p *page) {
 	dl := p.dramas
 	if dl == nil {
 		return
+	}
+	if dl.episodeGrid {
+		a.dyDramaEpisodeGrid(c, p)
+		return
+	}
+	if dl.collectedMode {
+		a.syncCollectedMixesList(dl)
 	}
 	if dl.needLogin {
 		ui.Column(c.Key("dy-drama-login")).Grow(1).Center().Gap(12).Padding(32).Children(func() {
@@ -207,21 +241,129 @@ func (a *app) dyDramaGrid(c *ui.Context, p *page) {
 				if idx := row*cols + j; idx >= len(dl.items) {
 					ui.Box(c).Grow(1).Basis(0).MinWidth(0)
 				} else {
-					a.dyDramaCard(c, dl.items[idx])
+					a.dyDramaCard(c, dl.items[idx], dl.collectedMode)
 				}
 			}
 		})
 	}).Grow(1).Padding(4, 0, 0, 0)
 }
 
-func (a *app) dyDramaCard(c *ui.Context, d dy.Drama) {
+func (a *app) dyDramaEpisodeGrid(c *ui.Context, p *page) {
+	w, _ := a.roomSize(c)
+	inner := w - a.pageLeft() - 24 - barGutter - 16
+	if a.notes != nil || a.dms != nil {
+		inner -= 360 + 16
+	}
+	cols := max(2, int((inner+16)/(portraitCovers.minWidth()+16)))
+	nRows := (len(p.list) + cols - 1) / cols
+	a.registerBackToTopList(&p.gridList)
+	p.gridList.KeepOffset = true
+	ui.List(c.Key("dy-drama-ep-grid:"+p.title), &p.gridList, nRows+1, func(row int) {
+		if row >= nRows-2 && !p.done && p.msg == "" {
+			a.more(p)
+		}
+		if row == nRows {
+			text := ""
+			switch {
+			case p.msg != "":
+				text = p.msg
+			case p.fetching:
+				text = "载入中…"
+			case p.done && len(p.list) == 0:
+				text = "没有结果"
+			case p.done:
+				text = "没有更多了"
+			}
+			ui.Row(c.Key("dy-drama-ep-foot")).Padding(24, 0, 32, 0).Justify(ui.Center).Children(func() {
+				if text != "" {
+					ui.Text(c, tl(text)).FontSize(12.5).TextColor(pal.faint)
+				}
+			})
+			return
+		}
+		ui.Row(c).Padding(0, barGutter, 24, 24).Gap(16).AlignItems(ui.Start).Children(func() {
+			for j := range cols {
+				if idx := row*cols + j; idx >= len(p.list) {
+					ui.Box(c).Grow(1).Basis(0).MinWidth(0)
+				} else {
+					a.dyDramaEpisodeCard(c, p, idx, p.list[idx])
+				}
+			}
+		})
+	}).Grow(1).Padding(4, 0, 0, 0)
+}
+
+func (a *app) dyDramaEpisodeCard(c *ui.Context, p *page, idx int, s *slot) {
+	v := s.v
+	if v.Mix.ID == "" && p.dramaMeta != nil {
+		v.Mix.ID = p.dramaMeta.ID
+	}
+	watched := a.isMixEpisodeWatched(v)
+	tc, fw := mixEpisodeTitleStyle(watched, false)
+	coverOpacity := onOff[float32](watched, 0.68, 1)
+	b := ui.ButtonBase(c.Key("drama-ep:" + firstNonEmptyStr(v.ID, fmt.Sprint(idx)))).
+		Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).
+		Label(rawStr(firstNonEmptyStr(v.Desc, fmt.Sprintf("第 %d 集", v.Mix.Episode)))).
+		Cursor(ui.CursorPointer).Grow(1).Basis(0).MinWidth(0)
+	b.Children(func() {
+		ui.Box(c).AspectRatio(portraitCovers.ratio()).Radius(10).Clip().Background(pal.well).Children(func() {
+			if bmp := a.img.getSized(a.cardCover(p, v), coverEdge); bmp != nil {
+				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Opacity(coverOpacity).Transition(coverFadeFor(bmp))
+			}
+			if b.Hovered() {
+				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.06))
+			}
+			if v.Mix.Episode > 0 {
+				ui.Row(c).Absolute().Top(8).Left(8).Height(20).PaddingX(7).Radius(5).AlignItems(ui.Center).
+					Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
+					ui.Text(c, tl(fmt.Sprintf("第 %d 集", v.Mix.Episode))).FontSize(11).FontWeight(600).TextColor(white)
+				})
+			}
+			if !watched {
+				ui.Row(c).Absolute().Top(8).Right(8).Height(20).PaddingX(7).Radius(5).AlignItems(ui.Center).
+					Background(pal.accent).Children(func() {
+					ui.Text(c, tl("未看")).FontSize(11).FontWeight(700).TextColor(white)
+				})
+			} else {
+				ui.Row(c).Absolute().Top(8).Right(8).Height(20).PaddingX(7).Radius(5).AlignItems(ui.Center).
+					Background(ui.RGBA(0, 0, 0, 0.55)).Children(func() {
+					ui.Text(c, tl("已看")).FontSize(11).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.72))
+				})
+			}
+			ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(18, 10, 7, 10).AlignItems(ui.Center).
+				Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.55), 180).Children(func() {
+				ui.Icon(c, iconHeart).Size(13, 13).TextColor(white)
+				ui.Text(c, tl(count(v.Likes))).FontSize(12).FontWeight(500).TextColor(white).Margin(0, 0, 0, 4).Grow(1)
+				ui.Text(c, tl(lengthLabel(v))).FontSize(12).FontWeight(500).TextColor(white)
+			})
+		})
+		ui.Text(c, rawStr(v.Desc)).FontSize(14).FontWeight(fw).TextColor(tc).MaxLines(2)
+	})
+	if b.Hovered() {
+		a.img.get(v.Poster)
+	}
+	if b.Clicked() {
+		a.recordMixWatched(v)
+		a.play(p, idx)
+	}
+}
+
+func (a *app) dyDramaCard(c *ui.Context, d dy.Drama, collectedMode bool) {
 	label := firstNonEmptyStr(d.Title, d.ID)
+	var st dyMixStatus
+	if collectedMode {
+		st = a.mixStatusFor(d.ID, d.Updated, d.Total, 0, 0, nil)
+	}
 	b := ui.ButtonBase(c.Key("drama:" + d.ID)).Column().AlignItems(ui.Stretch).Justify(ui.Start).
 		Gap(8).FocusRing(false).Label(rawStr(label)).Cursor(ui.CursorPointer).Grow(1).Basis(0).MinWidth(0)
 	b.Children(func() {
+		coverOpacity := float32(1)
+		if collectedMode && st.Finished {
+			coverOpacity = 0.72
+		}
 		ui.Box(c).AspectRatio(portraitCovers.ratio()).Radius(10).Clip().Background(pal.well).Children(func() {
 			if bmp := a.img.getSized(d.Cover, coverEdge); d.Cover != "" && bmp != nil {
-				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Opacity(coverOpacity).Transition(coverFadeFor(bmp))
 			}
 			if b.Hovered() {
 				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.06))
@@ -230,6 +372,12 @@ func (a *app) dyDramaCard(c *ui.Context, d dy.Drama) {
 				Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
 				ui.Text(c, tl(dramaEpisodeBadge(d))).FontSize(11).FontWeight(600).TextColor(white)
 			})
+			if collectedMode && st.HasUpdate {
+				ui.Row(c).Absolute().Top(8).Right(8).Height(20).PaddingX(7).Radius(5).AlignItems(ui.Center).
+					Background(pal.accent).Children(func() {
+					ui.Text(c, tl(fmt.Sprintf("更新 +%d 集", st.NewEpisodes))).FontSize(11).FontWeight(700).TextColor(white)
+				})
+			}
 			if d.Plays > 0 {
 				ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(16, 10, 7, 10).AlignItems(ui.Center).
 					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.55), 180).Children(func() {
@@ -237,7 +385,25 @@ func (a *app) dyDramaCard(c *ui.Context, d dy.Drama) {
 				})
 			}
 		})
-		ui.Text(c, rawStr(label)).FontSize(14).FontWeight(600).TextColor(onOff(b.Hovered(), pal.strong, pal.text)).MaxLines(2)
+		titleColor := onOff(b.Hovered(), pal.strong, pal.text)
+		titleWeight := 600
+		if collectedMode {
+			titleColor, titleWeight = mixCardTitleStyle(st)
+		}
+		ui.Text(c, rawStr(label)).FontSize(14).FontWeight(titleWeight).TextColor(titleColor).MaxLines(2)
+		if collectedMode && st.Total > 0 {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				if st.Unwatched > 0 {
+					ui.Box(c).Padding(2, 6).Radius(4).Background(pal.accent.Alpha(0.14)).Children(func() {
+						ui.Text(c, tl(fmt.Sprintf("还有 %d 集未观看", st.Unwatched))).FontSize(11).FontWeight(600).TextColor(pal.accent).SingleLine()
+					})
+				} else {
+					ui.Box(c).Padding(2, 6).Radius(4).Background(pal.pillBg).Children(func() {
+						ui.Text(c, tl("已看完")).FontSize(11).TextColor(pal.faint).SingleLine()
+					})
+				}
+			})
+		}
 		if sub := firstNonEmptyStr(onOff(d.Author != "", "@"+d.Author, ""), d.Desc); sub != "" {
 			ui.Text(c, rawStr(sub)).FontSize(12).TextColor(pal.faint).SingleLine()
 		}

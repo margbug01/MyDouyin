@@ -61,8 +61,11 @@ type Client struct {
 	pendingDeviceID string
 	transCache      map[string]string
 	transCooldown   [3]time.Time
-	owners          map[string]owner // by author name, see FillOwners
-	accounts        []SavedAccount   // the logins kept, see accounts.go
+	owners          map[string]owner       // by author name, see FillOwners
+	avatarsByID     map[string]avatarEntry // persistent channel avatar cache by ChannelID
+	avatarsByName   map[string]avatarEntry // persistent channel avatar cache by normalized Name
+	avatarSaveMu    sync.Mutex             // one write of youtube-avatars.json at a time
+	accounts        []SavedAccount         // the logins kept, see accounts.go
 	activeID        string           // the saved account the session is
 	hidden          Hidden           // see hidden.go
 	recs            homeRecs         // see Home
@@ -80,6 +83,8 @@ func New(cfg Config) *Client {
 		clientVersion: defaultClientVersion,
 		transCache:    make(map[string]string),
 		owners:        make(map[string]owner),
+		avatarsByID:   make(map[string]avatarEntry),
+		avatarsByName: make(map[string]avatarEntry),
 	}
 	if c.baseURL == "" {
 		c.baseURL = defaultBaseURL
@@ -95,6 +100,9 @@ func New(cfg Config) *Client {
 		c.mediaHTTP = cfg.HTTPClient
 	} else {
 		tr := netproxy.NewTransport(c.proxy.Proxy)
+		tr.MaxIdleConns = 128
+		tr.MaxIdleConnsPerHost = 32
+		tr.IdleConnTimeout = 90 * time.Second
 		c.http = &http.Client{Transport: tr, Timeout: 20 * time.Second}
 		// Media streaming uses no whole-request timeout; internal/media enforces per-read idle timeouts.
 		c.mediaHTTP = &http.Client{Transport: tr}
@@ -102,6 +110,7 @@ func New(cfg Config) *Client {
 	c.loadSavedSession()
 	c.loadSavedAccounts()
 	c.loadHidden()
+	c.loadAvatarCache()
 	return c
 }
 
@@ -229,6 +238,7 @@ func (c *Client) Home(ctx context.Context, continuation string) (FeedPage, error
 	if continuation != "" {
 		p, err := c.dropHidden(c.home(ctx, continuation))
 		if err == nil {
+			c.hydrateAvatars(ctx, p.Items, nil)
 			c.servedHome(p, false)
 		}
 		return p, err
@@ -251,7 +261,13 @@ func (c *Client) Home(ctx context.Context, continuation string) (FeedPage, error
 	}
 	out := FeedPage{Items: c.unseenHome(first.Items)}
 	next := first.Continuation
-	for try := 0; try < homeTries && len(out.Items) < homeMinCards; try++ {
+	minCards := homeInitialMinCards
+	maxTries := homeInitialTries
+	if frontier != "" {
+		minCards = homeMinCards
+		maxTries = homeTries
+	}
+	for try := 0; try < maxTries && len(out.Items) < minCards; try++ {
 		var p FeedPage
 		if try == 0 && frontier != "" {
 			r := <-ahead
@@ -271,6 +287,7 @@ func (c *Client) Home(ctx context.Context, continuation string) (FeedPage, error
 	if len(out.Items) == 0 {
 		out = first
 	}
+	c.hydrateAvatars(ctx, out.Items, nil)
 	c.servedHome(out, true)
 	return out, nil
 }
@@ -285,9 +302,11 @@ type homeRecs struct {
 }
 
 const (
-	homeSeenCap  = 400 // recent recommendations a fresh home steers clear of
-	homeMinCards = 12  // fewer new videos than this reads on
-	homeTries    = 3
+	homeSeenCap         = 400 // recent recommendations a fresh home steers clear of
+	homeMinCards        = 12  // fewer new videos than this reads on during refresh
+	homeInitialMinCards = 6   // return promptly on initial load once a full screen of cards is ready
+	homeInitialTries    = 2
+	homeTries           = 3
 )
 
 // homeState is the session's homeRecs, emptied when the session changes.
@@ -403,6 +422,7 @@ func (c *Client) browseTopic(ctx context.Context, browseID, continuation string)
 		return nil, "", err
 	}
 	items, cont := collectVideosAndContinuation(doc)
+	c.rememberVideos(items)
 	return items, cont, nil
 }
 
@@ -493,6 +513,7 @@ func (c *Client) relatedFeed(ctx context.Context, token string) (page FeedPage, 
 		return FeedPage{}, false, nil
 	}
 	items, cont := collectVideosAndContinuation(root)
+	c.rememberVideos(items)
 	if cont != "" {
 		cont = relatedNextPrefix + cont
 	}
@@ -517,6 +538,7 @@ func (c *Client) authBrowseFeed(ctx context.Context, browseID, continuation stri
 		page.Items = slices.DeleteFunc(items, func(v Video) bool { return v.PlaylistID != "" })
 		page.Channels = parseSubChannels(doc)
 	}
+	c.hydrateAvatars(ctx, page.Items, page.Channels)
 	return page, nil
 }
 
@@ -976,6 +998,8 @@ func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, erro
 	if initData != nil {
 		parseWatchInitialData(initData, &sess.Detail)
 		sess.Detail.Chapters = parseChapters(initData, sess.Detail.FullDescription)
+		c.rememberAvatar(sess.Detail.ChannelID, sess.Detail.Author, sess.Detail.AuthorAvatar)
+		c.rememberVideos(sess.Detail.Related)
 	}
 	return sess, nil
 }
@@ -1034,6 +1058,8 @@ func (c *Client) watchDetail(ctx context.Context, videoID, channelID, playlistID
 	if pageDoc != nil {
 		parseWatchInitialData(pageDoc, &detail)
 		detail.Chapters = parseChapters(pageDoc, detail.FullDescription)
+		c.rememberAvatar(detail.ChannelID, detail.Author, detail.AuthorAvatar)
+		c.rememberVideos(detail.Related)
 	}
 	if tvDoc != nil {
 		if playlistID != "" {

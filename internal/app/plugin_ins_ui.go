@@ -294,6 +294,8 @@ func (a *app) pluginInsEmptyState(c *ui.Context, p *pluginApp, ch plugin.Channel
 	switch {
 	case l.loading || !l.loaded && l.err == "":
 		ui.Text(c, tl("正在加载帖子…")).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
+	case l.loaded && p.waterfallTab(ch) == "following":
+		ui.Text(c, tl("关注账户后，这里会显示他们的最新动态")).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 	case l.loaded:
 		ui.Text(c, tl("暂无帖子")).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 	}
@@ -380,8 +382,13 @@ func (a *app) pluginDeclarativeMasonry(c *ui.Context, p *pluginApp, key string, 
 		if pluginCardMetaSubline(p, card) != "" {
 			estFooterH += 14
 		}
-		heights[shortest] += colW/ch.ClampAspect(card.PosterAspect) + estFooterH + gap
+		pageAspect := ""
+		if seq != nil {
+			pageAspect = seq.cardAspect
+		}
+		heights[shortest] += colW/ch.ClampCardAspect(card, p.manifest, pageAspect) + estFooterH + gap
 	}
+	seq.notePageHeight(heights)
 	ui.Row(c.Key(key)).Width(innerW).Gap(gap).AlignItems(ui.Start).Children(func() {
 		for j, idx := range columns {
 			ui.Column(c.Key(fmt.Sprintf("%s:col:%d", key, j))).Width(colW).Gap(gap).Children(func() {
@@ -613,7 +620,11 @@ func (a *app) pluginDeclarativeSocialCard(c *ui.Context, p *pluginApp, key strin
 		Likes:        int64(card.HeatValue),
 		Comments:     insParseCount(card.Score),
 	})
-	aspect := ch.ClampAspect(card.PosterAspect)
+	pageAspect := ""
+	if seq != nil {
+		pageAspect = seq.cardAspect
+	}
+	aspect := ch.ClampCardAspect(card, p.manifest, pageAspect)
 	title := pluginFirstNonEmpty(card.Title, card.Description, card.ID)
 	caption := strings.TrimSpace(pluginFirstNonEmpty(card.Description, card.Title))
 	ringFrom, ringTo, showRing := pluginCardRingColors(p, card)
@@ -635,7 +646,7 @@ func (a *app) pluginDeclarativeSocialCard(c *ui.Context, p *pluginApp, key strin
 		mediaBtn.Children(func() {
 			if p.img != nil && card.PosterURL != "" {
 				if bmp := p.img.getKeyed(insCoverCacheKey(card.PosterURL), card.PosterURL, insGridCoverEdge); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade).PassThrough()
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp)).PassThrough()
 				}
 			}
 			a.pluginRenderCardBadges(c, p, card, hovered)

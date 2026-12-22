@@ -177,7 +177,9 @@ final class CreatorProfileNavigationTests: XCTestCase {
         let router = AppRouter(store: store)
         let shell = MainShellController(store: store, router: router, defaults: defaults)
         router.shell = shell
-        shell.traitOverrides.horizontalSizeClass = .compact
+        if #available(iOS 17.0, *) {
+            shell.traitOverrides.horizontalSizeClass = .compact
+        }
 
         let window = UIWindow(frame: CGRect(origin: .zero, size: phoneSize))
         window.rootViewController = shell
@@ -321,7 +323,9 @@ final class DouyinFeedLayoutAndSwitcher1269Tests: XCTestCase {
         let router = AppRouter(store: store)
         let shell = MainShellController(store: store, router: router, defaults: defaults)
         router.shell = shell
-        shell.traitOverrides.horizontalSizeClass = .compact
+        if #available(iOS 17.0, *) {
+            shell.traitOverrides.horizontalSizeClass = .compact
+        }
 
         let window = UIWindow(frame: CGRect(origin: .zero, size: phoneSize))
         window.rootViewController = shell
@@ -373,7 +377,9 @@ final class DouyinModeSwitchAndResume1290Tests: XCTestCase {
         let router = AppRouter(store: store)
         let shell = MainShellController(store: store, router: router, defaults: defaults)
         router.shell = shell
-        shell.traitOverrides.horizontalSizeClass = horizontalSizeClass
+        if #available(iOS 17.0, *) {
+            shell.traitOverrides.horizontalSizeClass = horizontalSizeClass
+        }
 
         let window = UIWindow(frame: CGRect(origin: .zero, size: windowSize))
         window.rootViewController = shell
@@ -518,7 +524,9 @@ final class DouyinTopChannelDoubleTapRefresh1291Tests: XCTestCase {
         let router = AppRouter(store: store)
         let shell = MainShellController(store: store, router: router, defaults: defaults)
         router.shell = shell
-        shell.traitOverrides.horizontalSizeClass = .compact
+        if #available(iOS 17.0, *) {
+            shell.traitOverrides.horizontalSizeClass = .compact
+        }
 
         let window = UIWindow(frame: CGRect(origin: .zero, size: phoneSize))
         window.rootViewController = shell

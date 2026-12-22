@@ -2201,6 +2201,7 @@ func (a *app) tvWatchHeader(c *ui.Context, tp *tvPlayer) {
 				a.tvToggleFavorite(tp)
 			}
 		}
+		a.localBookmarkPill(c, "tv-local-fav", a.tvPlayerBookmarkItem(tp), 32, false)
 		ext := ui.ButtonBase(c.Key("tv-ext-head")).Height(32).PaddingX(12).Gap(6).Radius(16).AlignItems(ui.Center).
 			FocusRing(false).Label(tl(a.tvHandoffLabel()))
 		ext.Background(onOff(ext.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder).Children(func() {

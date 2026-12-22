@@ -1774,6 +1774,68 @@ func TestPluginInsWaterfallEarlySeamlessPrefetch(t *testing.T) {
 	}
 }
 
+// The waterfall keeps two pages below the window, so that a page, 2-3 s to
+// come and its covers 1.5 s more, is in before a reader scrolls to it: at
+// the top nothing past page 3 is asked for, and a page scrolled asks one
+// more.
+func TestPluginWaterfallKeepsTwoPagesAhead(t *testing.T) {
+	m := plugin.Manifest{
+		ID: "ins", Name: "MyIns", Label: "Instagram", Layout: plugin.LayoutWaterfall,
+		Capabilities: []string{plugin.CapHome, plugin.CapCatalog, plugin.CapDetail, plugin.CapCookieAuth},
+		Channels: []plugin.ChannelSpec{{ID: "home", Title: "首页", Kind: "grid",
+			Filters: []plugin.FilterGroup{{Key: "feed", Label: "动态", Options: []plugin.FilterOption{{Value: "for_you", Label: "为你推荐"}}}}}},
+	}
+	var (
+		mu    sync.Mutex
+		pages []int
+	)
+	asked := func() []int {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(pages)
+	}
+	fake := &fakeInsPrefetchPlugin{onBrowse: func(q plugin.BrowseQuery) plugin.BrowsePage {
+		mu.Lock()
+		pages = append(pages, q.Page)
+		mu.Unlock()
+		var cards []plugin.CatalogCard
+		for i := range 12 {
+			cards = append(cards, plugin.CatalogCard{ID: fmt.Sprintf("ins:p%d_%d", q.Page, i), Title: fmt.Sprintf("Page%d Card%d", q.Page, i),
+				ContentKind: plugin.ContentKindGallery, PosterAspect: 0.8, Actors: []string{"creator"}, AuthorID: "creator"})
+		}
+		return plugin.BrowsePage{Cards: cards, Page: q.Page, HasMore: true}
+	}}
+	env := newPluginTestEnv(t)
+	a, tt := env.a, env.tt
+	t.Cleanup(a.pluginsClose)
+	tt.SetSize(1280, 720)
+	reg := a.ensurePluginRegistry()
+	reg.RegisterCustom(m, func(man plugin.Manifest, _ plugin.RuntimeConfig, hist *plugin.HistoryStore) (plugin.Instance, error) {
+		fake.BaseInstance = plugin.BaseInstance{M: man, Hist: hist}
+		return fake, nil
+	})
+	internPluginManifest(m)
+
+	a.switchMode(pluginMode("ins"))
+	settle := func() {
+		for range 20 {
+			tt.Advance(pluginWaterfallPrefetchDwell + 20*time.Millisecond)
+			tt.Frame()
+		}
+	}
+	env.wait(t, "page 3 below the window", func() bool { settle(); return tt.HasText("Page3 Card0") })
+	settle()
+	if got := asked(); !slices.Equal(got, []int{1, 2, 3}) {
+		t.Fatalf("pages asked at the top = %v, want [1 2 3]", got)
+	}
+
+	for range 12 {
+		tt.Scroll(640, 400, 0, 120)
+		tt.Frame()
+	}
+	env.wait(t, "page 4 once a page is scrolled", func() bool { settle(); return tt.HasText("Page4 Card0") })
+}
+
 type fakeInsPrefetchPlugin struct {
 	plugin.BaseInstance
 	onBrowse func(plugin.BrowseQuery) plugin.BrowsePage

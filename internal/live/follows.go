@@ -927,7 +927,7 @@ func (st *FollowStore) ImportBackup(data []byte) (MergeResult, error) {
 		}
 		filtered := make([]string, 0, len(groups))
 		for _, g := range groups {
-			if _, isHidden := hidden[g]; !isHidden {
+			if _, isHidden := hidden[g]; !isHidden && !IsDefaultGroup(g) {
 				filtered = append(filtered, g)
 			}
 		}

@@ -1272,6 +1272,10 @@ async function loadTimelineMedias(
     if (afterCursor) {
       const pgSrc = kvGet(paginationSourceKey);
       if (pgSrc) dataObj.pagination_source = pgSrc;
+    } else if (variant === "following") {
+      // 不带 pagination_source 时 Instagram 不理 variant，已关注的第一页回的是
+      // 推荐流：没关注任何人的账号也看到十条陌生人的帖子，网页却是空的。
+      dataObj.pagination_source = "following";
     }
     return {
       after: afterCursor,

@@ -891,7 +891,9 @@ final class LongPlayerControls1304Tests: XCTestCase {
         store.attachCore(state: .unavailable, client: nil, repository: nil)
         store.setLiveGridLayout(.single)
         let vc = LongPlayerViewController(card: card, episodeIndex: 0, multiLive: false, store: store, router: AppRouter(store: store))
-        vc.traitOverrides.userInterfaceIdiom = idiom
+        if #available(iOS 17.0, *) {
+            vc.traitOverrides.userInterfaceIdiom = idiom
+        }
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.rootViewController = vc
         window.makeKeyAndVisible()

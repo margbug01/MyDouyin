@@ -72,6 +72,7 @@ struct PlaybackRequest: Hashable, Sendable {
     var episodeId: String = ""
     var quality: String = ""
     var audioQuality: String = ""
+    var audioTrack: String = ""
     var keepLive: Bool = false
 }
 
@@ -488,7 +489,7 @@ final class PlaybackEngine: NSObject {
                 let session = try await repository.play(
                     request.card, routeId: request.routeId, episodeIndex: request.episodeIndex,
                     episodeId: request.episodeId, quality: request.quality, audioQuality: request.audioQuality,
-                    keepLive: request.keepLive
+                    audioTrack: request.audioTrack, keepLive: request.keepLive
                 )
                 guard let self, token == self.generation, !Task.isCancelled else {
                     if let client, !session.sessionId.isEmpty { try? await client.closePlay(sessionId: session.sessionId) }
@@ -834,7 +835,7 @@ final class PlaybackEngine: NSObject {
         let startPosition = currentSeconds
         let token = generation
         stallWatchTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleepCompat(seconds: 4)
             guard let self, !Task.isCancelled, token == self.generation else { return }
             guard self.state.isPlaying,
                   !self.isRecoveringNow,
@@ -1087,7 +1088,7 @@ final class PlaybackEngine: NSObject {
                 let session = try await repository.play(
                     request.card, routeId: request.routeId, episodeIndex: request.episodeIndex,
                     episodeId: request.episodeId, quality: request.quality, audioQuality: request.audioQuality,
-                    keepLive: request.keepLive
+                    audioTrack: request.audioTrack, keepLive: request.keepLive
                 )
                 guard token == self.generation, !Task.isCancelled else {
                     if let client, !session.sessionId.isEmpty { try? await client.closePlay(sessionId: session.sessionId) }
@@ -1191,6 +1192,44 @@ final class PlaybackEngine: NSObject {
     }
 
     /// Concise diagnostic summary for debugging / Settings / HUD inspection.
+    struct NativeAudioTrackOption: Equatable, Sendable {
+        let index: Int
+        let label: String
+        let active: Bool
+    }
+
+    var hasCurrentItem: Bool {
+        player.currentItem != nil
+    }
+
+    /// Audible media selection tracks embedded in the current AVPlayerItem (DirectPlay multi-audio).
+    func nativeAudioTrackOptions() async -> [NativeAudioTrackOption] {
+        guard let item = player.currentItem,
+              let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
+              group.options.count > 1 else {
+            return []
+        }
+        let selected = item.currentMediaSelection.selectedMediaOption(in: group)
+        return group.options.enumerated().map { idx, option in
+            let title = option.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = title.isEmpty ? "音轨 \(idx + 1)" : title
+            return NativeAudioTrackOption(index: idx, label: label, active: option == selected)
+        }
+    }
+
+    /// Selects a native AVPlayer audible track by index, returning its display label if switched.
+    func selectNativeAudioTrack(at index: Int) async -> String? {
+        guard let item = player.currentItem,
+              let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
+              group.options.indices.contains(index) else {
+            return nil
+        }
+        let option = group.options[index]
+        item.select(option, in: group)
+        let title = option.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "音轨 \(index + 1)" : title
+    }
+
     func currentPlaybackDiagnostics() -> String {
         let phaseLabel: String
         switch state.phase {
