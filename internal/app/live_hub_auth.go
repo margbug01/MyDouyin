@@ -60,10 +60,18 @@ const liveAuthQRPreloadJS = `(function() {
     return r.width >= 80 && r.height >= 80;
   }
 
+  // The home page always carries a hidden 0x0 udblgn.huya.com helper iframe, so
+  // only a visible one is the login box.
+  function huyaLoginShown() {
+    var els = document.querySelectorAll("iframe[src*='udb'], .udb-login, #UDBSdkLgn, #UDBSdkLgn_iframe");
+    for (var i = 0; i < els.length; i++) if (isVis(els[i])) return true;
+    return false;
+  }
+
   var clickedTab = false;
   function scanOnce() {
     try {
-      if (window === window.top && !document.querySelector("iframe[src*='udb'], .udb-login, #UDBSdkLgn, #UDBSdkLgn_iframe")) {
+      if (window === window.top && !huyaLoginShown()) {
         window.__myliveHuyaClicks = window.__myliveHuyaClicks || 0;
         if (window.login && typeof window.login.login === "function" && !window.__myliveOpenedHuya) {
           window.__myliveOpenedHuya = true;
@@ -85,6 +93,9 @@ const liveAuthQRPreloadJS = `(function() {
           }
         }
       }
+      // The login code is in the aq.huya.com iframe; the home page's own square
+      // code downloads the app, and posting it would overwrite the iframe's state.
+      if (window === window.top && location.hostname === "www.huya.com") return;
       if (!clickedTab) {
         var qrTab = document.querySelector(".scanTab, .js-qrcode-switch, [data-type='scan']");
         if (qrTab && isVis(qrTab)) {
