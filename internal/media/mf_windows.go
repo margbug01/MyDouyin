@@ -1788,14 +1788,23 @@ func (v *VideoDecoder) closeLocked() {
 }
 
 type AudioDecoder struct {
-	mu      sync.Mutex
-	f       *File
-	reader  uintptr
-	at      time.Duration
-	pending []float32
-	eos     bool
-	closed  bool
-	finish  func()
+	mu            sync.Mutex
+	f             *File
+	reader        uintptr
+	at            time.Duration
+	pending       []float32
+	eos           bool
+	closed        bool
+	finish        func()
+	trimAfterSeek bool
+	seekTarget    time.Duration
+	posOffset     atomic.Int64 // nanoseconds added to player.Position() when MF lands off-target
+}
+
+// PositionOffset returns the signed duration correction measured after the
+// most recent seek, so callers' playback clock stays aligned with actual PCM.
+func (a *AudioDecoder) PositionOffset() time.Duration {
+	return time.Duration(a.posOffset.Load())
 }
 
 func (f *File) Audio() (*AudioDecoder, error) {
@@ -1861,14 +1870,37 @@ func configureAudioReader(reader uintptr) error {
 	return nil
 }
 
+const maxAudioSeekPreroll = 15 * time.Second
+
+// audioTrimAfterSeek decides how to align the first Media Foundation audio
+// packet(s) decoded after SetCurrentPosition(seekTarget).
+func audioTrimAfterSeek(sampleStart, sampleDur, seekTarget time.Duration, totalSamples int) (skipSamples int, dropAll bool, offset time.Duration, done bool) {
+	if sampleStart < seekTarget && seekTarget-sampleStart <= maxAudioSeekPreroll {
+		if sampleStart+sampleDur <= seekTarget {
+			return 0, true, 0, false
+		}
+		skipFrames := int((seekTarget - sampleStart) * sampleRate / time.Second)
+		skipSamples = min(totalSamples, max(0, skipFrames*2))
+		return skipSamples, false, 0, true
+	}
+	if sampleStart > 0 {
+		return 0, false, sampleStart - seekTarget, true
+	}
+	return 0, false, 0, true
+}
+
 func (a *AudioDecoder) seekLocked(at time.Duration) error {
 	a.pending = a.pending[:0]
 	a.eos = false
+	a.posOffset.Store(0)
 	pv := propVariant{vt: vtI8, val: max(0, at.Nanoseconds()/100)}
 	hr := mfCall(a.reader, vtSRSetCurrentPosition, uintptr(unsafe.Pointer(&guidNull)), uintptr(unsafe.Pointer(&pv)))
 	if mfFailed(hr) {
+		a.trimAfterSeek = false
 		return fmt.Errorf("media: audio seek failed (%#x)", uint32(hr))
 	}
+	a.seekTarget = max(0, at)
+	a.trimAfterSeek = a.seekTarget > 0
 	return nil
 }
 
@@ -1965,6 +1997,29 @@ func (a *AudioDecoder) Read(samples []float32) (int, error) {
 			mfCall(buf, vtBufUnlock)
 			mfRelease(&buf)
 			continue
+		}
+		if a.trimAfterSeek {
+			sampleStart := time.Duration(ts) * 100
+			sampleDur := time.Duration(total/2) * time.Second / sampleRate
+			skip, dropAll, off, done := audioTrimAfterSeek(sampleStart, sampleDur, a.seekTarget, total)
+			if dropAll {
+				mfCall(buf, vtBufUnlock)
+				mfRelease(&buf)
+				continue
+			}
+			if done {
+				a.trimAfterSeek = false
+				a.posOffset.Store(int64(off))
+			}
+			if skip > 0 {
+				raw = raw[skip*4:]
+				total -= skip
+				if total <= 0 {
+					mfCall(buf, vtBufUnlock)
+					mfRelease(&buf)
+					continue
+				}
+			}
 		}
 		n := min(total, len(samples))
 		for i := 0; i < n; i++ {
