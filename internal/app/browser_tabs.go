@@ -195,6 +195,7 @@ type browserTab struct {
 	tv     *tvApp
 	ml     *liveApp
 	xm     *xmApp
+	ne     *neApp
 	plugin *pluginApp
 }
 
@@ -294,6 +295,7 @@ type browserWorkspace struct {
 	sharedTV      *tvApp
 	sharedML      *liveApp
 	sharedXM      *xmApp
+	sharedNE      *neApp
 	sharedPlugins map[string]*pluginApp
 }
 

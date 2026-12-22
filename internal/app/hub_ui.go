@@ -112,6 +112,8 @@ func modeHubSource(m appMode) hub.Source {
 		return hub.Live
 	case modeXimalaya:
 		return hub.Ximalaya
+	case modeNetease:
+		return hub.Netease
 	}
 	return hub.Douyin
 }
@@ -723,6 +725,8 @@ func (a *app) hubOpenItem(it hub.Item) {
 		a.switchMainMode(modeLive)
 	case hub.Ximalaya:
 		a.switchMainMode(modeXimalaya)
+	case hub.Netease:
+		a.switchMainMode(modeNetease)
 	default:
 		if m, ok := a.lookupPluginManifest(string(it.Source)); ok {
 			a.switchMainMode(pluginMode(m.ID))
@@ -895,6 +899,9 @@ func (a *app) hubOpenNative(src hub.Source, q string) {
 	case hub.Ximalaya:
 		a.switchMainMode(modeXimalaya)
 		a.xmSearch(q)
+	case hub.Netease:
+		a.switchMainMode(modeNetease)
+		a.neSearch(q)
 	default:
 		if m, ok := a.lookupPluginManifest(string(src)); ok {
 			a.switchMainMode(pluginMode(m.ID))

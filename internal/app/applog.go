@@ -349,6 +349,8 @@ func feedbackModeLabel(m appMode) string {
 		return "聚合直播（MyLive）"
 	case modeXimalaya:
 		return "喜马拉雅（MyXimalaya）"
+	case modeNetease:
+		return "网易云音乐（MyNetease）"
 	default:
 		return "不分模式（窗口、设置、更新、快捷键等）"
 	}

@@ -17,6 +17,7 @@ import (
 	"douyin/internal/bili"
 	"douyin/internal/fq"
 	"douyin/internal/hg"
+	"douyin/internal/netease"
 	"douyin/internal/plugin"
 	"douyin/internal/rr"
 	"douyin/internal/tvbox"
@@ -42,6 +43,7 @@ const (
 	modeFanqie
 	modeLive
 	modeXimalaya
+	modeNetease
 	modePlugin
 )
 
@@ -56,6 +58,7 @@ var builtinModes = []appMode{
 	modeFanqie,
 	modeLive,
 	modeXimalaya,
+	modeNetease,
 }
 
 func (m appMode) String() string {
@@ -84,6 +87,8 @@ func (m appMode) String() string {
 		return "live"
 	case modeXimalaya:
 		return "ximalaya"
+	case modeNetease:
+		return "netease"
 	}
 	return "douyin"
 }
@@ -110,6 +115,8 @@ func parseBuiltinAppMode(s string) (appMode, bool) {
 		return modeLive, true
 	case "ximalaya", "xmly", "xm", "myximalaya":
 		return modeXimalaya, true
+	case "netease", "ncm", "music", "163", "mynetease":
+		return modeNetease, true
 	}
 	return modeDouyin, false
 }
@@ -199,6 +206,8 @@ func modeTitle(m appMode) string {
 		return "MyLive"
 	case modeXimalaya:
 		return "MyXimalaya"
+	case modeNetease:
+		return "MyNetease"
 	}
 	return "MyDouyin"
 }
@@ -236,6 +245,8 @@ func modeLogo(m appMode) *ui.Bitmap {
 		return liveLogo
 	case modeXimalaya:
 		return ximalayaLogo
+	case modeNetease:
+		return neteaseLogo
 	}
 	return logo
 }
@@ -855,6 +866,58 @@ func (a *app) xmClose() {
 	a.xm = nil
 }
 
+func (a *app) neConfig() netease.Config {
+	return netease.Config{
+		ProfileDir: a.hgDir(),
+	}
+}
+
+func (a *app) ensureNE() *neApp {
+	if a.ne != nil {
+		return a.ne
+	}
+	cfg := a.neConfig()
+	newSvc := a.newNEService
+	if newSvc == nil {
+		newSvc = func(c netease.Config) netease.Service { return netease.New(c) }
+	}
+	n := newNEApp(cfg, newSvc(cfg))
+	n.initImages(a)
+	a.ne = n
+	return n
+}
+
+func (a *app) neSuspend() {
+	a.neSuspendKeepAudio(a.neBgActive())
+}
+
+func (a *app) neSuspendKeepAudio(keepAudio bool) {
+	if a.ne != nil {
+		a.neCloseLogin()
+		a.ne.accountOpen = false
+		a.ne.commentsOpen = false
+		a.ne.queueOpen = false
+		a.ne.qualityMenuOpen = false
+		if !keepAudio {
+			a.neSuspendAudio()
+			a.syncNowPlaying()
+		}
+		if a.ne.img != nil {
+			a.ne.img.clear()
+		}
+	}
+	a.dropPicture(modeNetease)
+}
+
+func (a *app) neClose() {
+	a.neCloseDesktopLyric()
+	a.neSuspendKeepAudio(false)
+	if a.ne != nil && a.ne.svc != nil {
+		_ = a.ne.svc.Close()
+	}
+	a.ne = nil
+}
+
 // refreshesOnEnter is whether 进入时刷新 has m load anew as it is switched to
 // (#1154): the root's videos for 抖音 and TikTok, another drama for 红果.
 func refreshesOnEnter(m appMode) bool {
@@ -971,6 +1034,15 @@ func (a *app) changeMainMode(next appMode, returning bool) {
 	} else if a.mode == modeXimalaya {
 		a.xmSyncBgLoop()
 	}
+	if a.mode != modeNetease && a.neBgActive() {
+		if modeAutoPlaysOnEnter(a.mode) || a.otherModeAudioPlaying() {
+			a.neSetPaused(true)
+		} else {
+			a.neSyncBgLoop()
+		}
+	} else if a.mode == modeNetease {
+		a.neSyncBgLoop()
+	}
 	a.applyRate() // a.pages may now be the other short mode's, at its own speed (#217)
 	if a.split.on {
 		a.setVolume(a.volume, a.muted) // each player to the mute of the pane it is in now
@@ -1032,6 +1104,7 @@ const (
 	modeGroupVOD
 	modeGroupLive
 	modeGroupRead
+	modeGroupMusic
 	modeGroupPlugin
 	modeGroupCount
 )
@@ -1048,6 +1121,8 @@ func (id modeGroupID) String() string {
 		return "live"
 	case modeGroupRead:
 		return "read"
+	case modeGroupMusic:
+		return "music"
 	case modeGroupPlugin:
 		return "plugin"
 	}
@@ -1068,6 +1143,7 @@ var modeGroupDefs = [modeGroupCount]modeGroupDef{
 	modeGroupVOD:     {modeGroupVOD, "影视剧集", "影视", []appMode{modeRenren, modeTVBox}},
 	modeGroupLive:    {modeGroupLive, "聚合直播", "聚合直播", []appMode{modeLive}},
 	modeGroupRead:    {modeGroupRead, "阅读听书", "读听", []appMode{modeFanqie, modeXimalaya}},
+	modeGroupMusic:   {modeGroupMusic, "音乐", "音乐", []appMode{modeNetease}},
 	modeGroupPlugin:  {modeGroupPlugin, "插件", "插件", nil},
 }
 
@@ -1494,6 +1570,8 @@ func (a *app) suspendMode(m appMode) {
 		a.liveSuspend()
 	case modeXimalaya:
 		a.xmSuspend()
+	case modeNetease:
+		a.neSuspend()
 	default:
 		if m.isPlugin() {
 			a.pluginSuspend(a.resolvePluginID(m))
@@ -1535,6 +1613,9 @@ func (a *app) enterMode(m appMode) {
 	case modeXimalaya:
 		a.ensureXM()
 		a.xmEnsureActiveLoaded()
+	case modeNetease:
+		a.ensureNE()
+		a.neEnsureActiveLoaded()
 	case modeTikTok:
 		if a.win != nil && (!a.signedIn || a.me.ID == "") {
 			a.startTikTokLogin()
@@ -1773,6 +1854,7 @@ var builtinModeAbout = [int(modePlugin)]modeAboutInfo{
 	modeFanqie:   {"番茄", "番茄小说 · 书架 · 阅读"},
 	modeLive:     {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音 · Twitch"},
 	modeXimalaya: {"喜马拉雅", "喜马拉雅 · 有声书 · 播客 · 榜单"},
+	modeNetease:  {"网易云", "网易云音乐 · 歌单 · 榜单 · 同步歌词"},
 }
 
 func modeAboutOf(m appMode) modeAboutInfo {

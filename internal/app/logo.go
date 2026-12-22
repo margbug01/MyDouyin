@@ -395,3 +395,11 @@ var ximalayaLogoPNG []byte
 // ximalayaLogo is the MyXimalaya mode icon, shown in the top-left brand
 // switcher, edge dock, and brand menu.
 var ximalayaLogo = mustDecodeBitmap(ximalayaLogoPNG)
+
+// netease_logo.png is the MyNetease rounded-square badge at 128 pixels.
+//
+//go:embed netease_logo.png
+var neteaseLogoPNG []byte
+
+// neteaseLogo is the MyNetease mode icon.
+var neteaseLogo = mustDecodeBitmap(neteaseLogoPNG)
