@@ -22,12 +22,13 @@ import (
 // the CDN's Referer, and mygo/audio plays the PCM: no IMFMediaEngine, no
 // D3D11 device for a sound without a picture.
 type Music struct {
-	p       *audio.Player
-	norm    *atomic.Bool // 音量均衡, read by the decoder ahead of the player
-	boost   *softBoost   // the volume over 1 (#922)
-	ended   atomic.Bool
-	release func()
-	group   *playbackGroup
+	p         *audio.Player
+	norm      *atomic.Bool // 音量均衡, read by the decoder ahead of the player
+	boost     *softBoost   // the volume over 1 (#922)
+	posOffset func() time.Duration
+	ended     atomic.Bool
+	release   func()
+	group     *playbackGroup
 
 	mu     sync.Mutex
 	vol    float64
@@ -85,6 +86,9 @@ func openAudio(ctx context.Context, source string, opts StreamOptions, vod, loop
 	boost := &softBoost{}
 	p := newAudioPlayer(&levelledAudio{audioSource: dec, proc: proc, on: norm}, boost)
 	m := &Music{p: p, norm: norm, boost: boost, release: release, vol: 1, group: playback}
+	if off, ok := dec.(interface{ PositionOffset() time.Duration }); ok {
+		m.posOffset = off.PositionOffset
+	}
 	if loop {
 		start = max(0, start)
 		if end <= start {
@@ -212,7 +216,19 @@ func (m *Music) SetVolume(v float64) {
 
 func (m *Music) SetLoudnessNorm(on bool) { m.norm.Store(on) }
 
-func (m *Music) Position() time.Duration { return m.p.Position() }
+func (m *Music) Position() time.Duration {
+	pos := m.p.Position()
+	if m.posOffset != nil {
+		pos += m.posOffset()
+		if pos < 0 {
+			pos = 0
+		}
+		if dur := m.p.Duration(); dur > 0 && pos > dur {
+			pos = dur
+		}
+	}
+	return pos
+}
 func (m *Music) Duration() time.Duration { return m.p.Duration() }
 func (m *Music) Playing() bool           { return m.p.Playing() }
 func (m *Music) Ended() bool             { return m.ended.Load() }

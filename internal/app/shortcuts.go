@@ -1058,6 +1058,8 @@ func (a *app) focusSearch(c *ui.Context, mode appMode) {
 		box = &a.ml.inputBox
 	case modeXimalaya:
 		box = &a.xm.searchBox
+	case modeNetease:
+		box = &a.ne.searchBox
 	default:
 		p := a.activePlugin()
 		if p == nil || !p.hasCap(plugin.CapSearch) && !p.hasCap(plugin.CapAISearch) {
@@ -1270,6 +1272,11 @@ func (a *app) seekBy() (seek func(time.Duration), canResume, finished bool) {
 			xp := &a.xm.player
 			return a.xmSeekRelative, xp.paused && xp.audio != nil, xp.ended
 		}
+	case modeNetease:
+		if a.nePlaying() {
+			np := &a.ne.player
+			return a.neSeekRelative, np.paused && np.audio != nil, np.ended
+		}
 	default:
 		if a.mode.isPlugin() && a.pluginPlaying() {
 			if p := a.activePlugin(); p != nil && p.player != nil {
@@ -1320,6 +1327,8 @@ func (a *app) seekStart(c *ui.Context, pip bool) {
 		a.tvSeek(a.tv.player, 0)
 	case modeXimalaya:
 		a.xmSeek(0)
+	case modeNetease:
+		a.neSeek(0)
 	default:
 		p := a.activePlugin()
 		if p == nil || p.player == nil || p.player.pl.vp == nil || p.player.isLive() {
@@ -1566,6 +1575,8 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 		live = true
 	case a.mode == modeXimalaya && a.xmPlaying():
 		xmAudio = true
+	case a.mode == modeNetease && a.nePlaying():
+		xmAudio = true
 	default:
 		return
 	}
@@ -1689,6 +1700,8 @@ func (a *app) playPause(blocked, shortVideoBlocked bool) func() {
 		return a.liveToggleFocusedPlay
 	case a.mode == modeXimalaya && a.xmPlaying():
 		return a.xmTogglePlay
+	case a.mode == modeNetease && a.nePlaying():
+		return a.neTogglePlay
 	}
 	return nil
 }

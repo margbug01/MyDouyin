@@ -197,6 +197,9 @@ func (a *app) mediaSession() (mediaSession, bool) {
 	if s, ok := a.xmMediaSession(); ok {
 		return s, true
 	}
+	if s, ok := a.neMediaSession(); ok {
+		return s, true
+	}
 	return video, ok
 }
 

@@ -688,6 +688,8 @@ func parseCLIModeWithRegistry(token string, reg *plugin.Registry) (appMode, bool
 		return modeLive, true
 	case "xm", "xmly", "ximalaya", "myximalaya", "喜马拉雅":
 		return modeXimalaya, true
+	case "ncm", "netease", "mynetease", "music", "163", "网易云", "网易云音乐":
+		return modeNetease, true
 	}
 	key = legacyModeName(key)
 	if reg != nil {
@@ -1060,6 +1062,10 @@ func (a *app) cliRunMode(cmd CLICommand) {
 		if cmd.Query != "" {
 			a.xmSearch(cmd.Query)
 		}
+	case modeNetease:
+		if cmd.Query != "" {
+			a.neSearch(cmd.Query)
+		}
 	default:
 		if cmd.Mode.isPlugin() && cmd.Query != "" {
 			a.pluginSearch(a.resolvePluginID(cmd.Mode), cmd.Query)
@@ -1201,6 +1207,8 @@ func (a *app) cliStep(delta int) {
 		a.liveStepPip(delta)
 	case a.mode == modeXimalaya && a.xmPlaying():
 		a.xmStepTrack(delta)
+	case a.mode == modeNetease && a.nePlaying():
+		a.neStepTrack(delta)
 	}
 }
 

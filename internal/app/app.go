@@ -35,6 +35,7 @@ import (
 	"douyin/internal/hub"
 	"douyin/internal/live/livehub"
 	"douyin/internal/media"
+	"douyin/internal/netease"
 	"douyin/internal/plugin"
 	"douyin/internal/rr"
 	"douyin/internal/tiktok"
@@ -933,6 +934,7 @@ type app struct {
 	fq                    *fqApp
 	ml                    *liveApp
 	xm                    *xmApp
+	ne                    *neApp
 	activePluginID        string
 	pluginReg             *plugin.Registry
 	plugins               map[string]*pluginApp
@@ -1029,6 +1031,8 @@ type app struct {
 	openLiveStream       func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	newXMService         func(xm.Config) xm.Service
 	openXMAudio          func(ctx context.Context, rawURL string, opts media.StreamOptions) (xmAudioPlayer, error)
+	newNEService         func(netease.Config) netease.Service
+	openNEAudio          func(ctx context.Context, rawURL string, opts media.StreamOptions) (xmAudioPlayer, error)
 	openPluginStream     func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	fqFontSize           int    // default 18 (13..32)
 	fqCommentScalePct    int    // 评论字号, one of fqCommentScales; 0 is 100 (#946)
@@ -2349,6 +2353,7 @@ func (a *app) setVolume(v float64, muted bool) {
 	a.tvApplyVolume(a.sound(modeTVBox))
 	a.liveApplyVolume()
 	a.xmApplyVolume(a.sound(modeXimalaya))
+	a.neApplyVolume(a.sound(modeNetease))
 	if a.fq != nil && a.fq.tts.engine != nil {
 		vol, _ := a.sound(modeFanqie)
 		a.fq.tts.engine.SetVolume(vol)
@@ -3996,6 +4001,12 @@ func (a *app) escape() {
 	}
 	if a.mode == modeXimalaya {
 		if !a.xmEscape() {
+			a.refreshAtEscapeRoot()
+		}
+		return
+	}
+	if a.mode == modeNetease {
+		if !a.neEscape() {
 			a.refreshAtEscapeRoot()
 		}
 		return
@@ -5733,6 +5744,8 @@ func (a *app) syncAwake() {
 		on, display = true, true
 	case a.mode == modeXimalaya && a.xmActivelyPlaying():
 		on, display = true, false
+	case a.mode == modeNetease && a.neActivelyPlaying():
+		on, display = true, false
 	case a.pluginPlaying():
 		if p := a.activePlugin(); p != nil && p.player != nil {
 			vp := p.player.pl.vp
@@ -6105,6 +6118,8 @@ func (a *app) awayPlaybackActive() bool {
 		return p != nil && p.player != nil && !p.player.paused && !p.player.finished
 	case a.mode == modeXimalaya:
 		return a.xmPlaying()
+	case a.mode == modeNetease:
+		return a.nePlaying()
 	}
 	return false
 }
@@ -6195,6 +6210,8 @@ func (a *app) followVideo() {
 		}
 	case a.mode == modeXimalaya && a.xmPlaying():
 		a.xmTick()
+	case a.mode == modeNetease && a.nePlaying():
+		a.neTick()
 	case a.isShortVideo() && !a.paused && len(a.pages) > 0:
 		p := a.cur()
 		if !p.plays() || p.idx >= len(p.list) {
@@ -6887,6 +6904,7 @@ func (a *app) shutdownBeforeDestroy() {
 	a.fqClose()
 	a.liveClose()
 	a.xmClose()
+	a.neClose()
 	a.pluginsClose()
 	a.stopCompanion()
 	if a.win != nil && shutdownPlayback != nil {
@@ -7144,6 +7162,9 @@ func Run() error {
 		case modeXimalaya:
 			a.ensureXM()
 			a.xmEnsureActiveLoaded()
+		case modeNetease:
+			a.ensureNE()
+			a.neEnsureActiveLoaded()
 		case modeTikTok: // from Douyin's state, which it puts aside
 			a.mode = modeDouyin
 			a.switchMode(modeTikTok)

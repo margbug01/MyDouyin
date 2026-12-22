@@ -1754,6 +1754,7 @@ var settingsModeGroupLabels = [modeGroupCount]string{
 	modeGroupVOD:     "影视剧集",
 	modeGroupLive:    "聚合直播",
 	modeGroupRead:    "阅读听书",
+	modeGroupMusic:   "音乐",
 	modeGroupPlugin:  "插件",
 }
 
@@ -2978,6 +2979,12 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 		a.settingsModeCard(s, modeXimalaya, "喜马拉雅（MyXimalaya）", isCurrent, collapsible, func() {
 			a.xmAccountRow(c, s.row)
 			s.row("跨模式底部迷你播放器", "切到番茄小说或其他模式时有声书在底栏继续后台播放，其他模式播放视频时自动暂停", nil)
+		})
+
+	case modeNetease:
+		a.settingsModeCard(s, modeNetease, "网易云音乐（MyNetease）", isCurrent, collapsible, func() {
+			a.neAccountRow(c, s.row)
+			s.row("后台续播与同步歌词", "切到阅读或其他无声模式时继续后台播歌，视频开播时自动暂停，支持双语滚动歌词与无损降级", nil)
 		})
 
 	default:

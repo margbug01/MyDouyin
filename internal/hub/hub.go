@@ -26,11 +26,12 @@ const (
 	Fanqie   Source = "fanqie"
 	Live     Source = "live"
 	Ximalaya Source = "ximalaya"
+	Netease  Source = "netease"
 	Dongpian Source = "dongpian"
 	Weread   Source = "weread"
 )
 
-var builtinSources = []Source{Douyin, Hongguo, TikTok, Bili, YouTube, Renren, TVBox, Fanqie, Live, Ximalaya, Dongpian, Weread}
+var builtinSources = []Source{Douyin, Hongguo, TikTok, Bili, YouTube, Renren, TVBox, Fanqie, Live, Ximalaya, Netease, Dongpian, Weread}
 
 var (
 	sourceMu       sync.RWMutex
@@ -110,6 +111,8 @@ func (s Source) Label() string {
 		return "直播"
 	case Ximalaya:
 		return "喜马拉雅"
+	case Netease:
+		return "网易云音乐"
 	case Dongpian:
 		return "懂片帝"
 	case Weread:

@@ -544,6 +544,11 @@ func (a *app) mainPlayControl() (toggle func(), playing bool) {
 		return a.liveToggleFocusedPlay, playing
 	case a.mode == modeXimalaya && a.xmPlaying():
 		return a.xmTogglePlay, !a.xm.player.paused
+	case a.mode == modeNetease && a.nePlaying():
+		return a.neTogglePlay, !a.ne.player.paused
+	}
+	if a.nePlaying() {
+		return a.neTogglePlay, !a.ne.player.paused
 	}
 	if a.xmPlaying() {
 		return a.xmTogglePlay, !a.xm.player.paused

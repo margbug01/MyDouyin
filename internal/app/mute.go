@@ -113,6 +113,10 @@ func (a *app) temporaryMuteKey() string {
 		if a.xm != nil && a.xm.player.active {
 			key = fmt.Sprintf("ximalaya:%p:%d", a.xm, a.xm.player.queueIdx)
 		}
+	case modeNetease:
+		if a.ne != nil && a.ne.player.active {
+			key = fmt.Sprintf("netease:%p:%s", a.ne, a.ne.player.song.ID)
+		}
 	case modeFanqie:
 		if a.fq != nil && a.fq.tts.engine != nil {
 			key = fmt.Sprintf("fanqie:%p", a.fq)

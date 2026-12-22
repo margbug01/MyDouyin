@@ -627,6 +627,8 @@ func (a *app) browserHubItemMode(it hub.Item) appMode {
 		return modeLive
 	case hub.Ximalaya:
 		return modeXimalaya
+	case hub.Netease:
+		return modeNetease
 	default:
 		if m, ok := a.lookupPluginManifest(string(it.Source)); ok {
 			return pluginMode(m.ID)
@@ -968,6 +970,8 @@ func (a *app) browserRunModeSearch(mode appMode, q string, background bool) {
 		a.tvSearch(q)
 	case modeXimalaya:
 		a.xmSearch(q)
+	case modeNetease:
+		a.neSearch(q)
 	case modeLive:
 		a.liveRunSearch(q)
 	default:
@@ -1028,6 +1032,8 @@ func parseBrowserOmniboxPrefix(raw string) (appMode, string, bool) {
 		return modeTVBox, rest, true
 	case "xm", "ximalaya":
 		return modeXimalaya, rest, true
+	case "ncm", "netease", "music":
+		return modeNetease, rest, true
 	case "live":
 		return modeLive, rest, true
 	default:

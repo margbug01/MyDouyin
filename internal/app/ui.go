@@ -458,6 +458,8 @@ func (a *app) view(c *ui.Context) {
 		a.mainVideo.off = true
 	case modeXimalaya:
 		a.mainVideo.off = true
+	case modeNetease:
+		a.mainVideo.off = true
 	default:
 		if a.mode.isPlugin() {
 			a.mainVideo.off = !a.pluginPlaying() || a.settingsOpen || a.upd.dialogOpen || a.pluginModalOpen() || a.picViewer.open
@@ -511,16 +513,17 @@ func (a *app) view(c *ui.Context) {
 	fqInputFocused := (a.mode == modeFanqie || a.fqHosted() || (a.fqBeside() && !a.split.detached)) && a.fq != nil && a.fq.inputFocused(c)
 	mlInputFocused := a.mode == modeLive && a.ml != nil && a.ml.inputFocused(c)
 	xmInputFocused := a.mode == modeXimalaya && a.xm != nil && a.xm.inputFocused(c)
+	neInputFocused := a.mode == modeNetease && a.ne != nil && a.ne.inputFocused(c)
 	pluginInputFocused := a.mode.isPlugin() && a.activePlugin() != nil && a.activePlugin().inputFocused(c)
 	collectFolderInput := a.collectFolders != nil && a.collectFolders.open && a.collectFolders.newOpen
-	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.webview2ModalOpen() || a.group.open || a.cmShare != nil && a.isShortVideo() || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo() || a.browser.switcherOpen || a.browser.quick.open
+	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.webview2ModalOpen() || a.group.open || a.cmShare != nil && a.isShortVideo() || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.neModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo() || a.browser.switcherOpen || a.browser.quick.open
 	pageSearch := c.Focused(a.searchBox) || hgSearchFocused || biliSearchFocused || ytSearchFocused ||
 		rrInputFocused && c.Focused(a.rr.searchBox) || tvInputFocused && c.Focused(a.tv.searchBox) ||
 		a.mode == modeFanqie && fqInputFocused && c.Focused(a.fq.searchBox) || mlInputFocused && c.Focused(a.ml.searchBox) ||
-		xmInputFocused && c.Focused(a.xm.searchBox) || pluginInputFocused && c.Focused(a.activePlugin().searchBox)
+		xmInputFocused && c.Focused(a.xm.searchBox) || neInputFocused && c.Focused(a.ne.searchBox) || pluginInputFocused && c.Focused(a.activePlugin().searchBox)
 	composerFocused := liveInputFocused || dmInputFocused || commentInputFocused || settingsInputFocused || biliPlayerInputFocused || c.Focused(a.shareBox) || c.Focused(a.dmBox) || collectFolderInput || c.Focused(a.lv.catBox) || c.Focused(a.split.picker.searchBox) || c.Focused(a.subPanel.box)
 	// Any other field taking text keeps the keys too, as Hongguo's 弹幕 bar (#1222): no list of boxes stays whole.
-	otherInput := !pageSearch && (rrInputFocused || tvInputFocused || fqInputFocused || mlInputFocused || xmInputFocused || pluginInputFocused || c.FocusTakesText())
+	otherInput := !pageSearch && (rrInputFocused || tvInputFocused || fqInputFocused || mlInputFocused || xmInputFocused || neInputFocused || pluginInputFocused || c.FocusTakesText())
 	textFocused := composerFocused || pageSearch || otherInput
 	if !modalOpen && !composerFocused && !otherInput {
 		if a.browser.on {
@@ -705,6 +708,10 @@ func (a *app) view(c *ui.Context) {
 		}
 		if a.mode == modeXimalaya {
 			a.xmView(c)
+			return
+		}
+		if a.mode == modeNetease {
+			a.neView(c)
 			return
 		}
 		if a.mode.isPlugin() {
@@ -912,6 +919,9 @@ func (a *app) view(c *ui.Context) {
 	if a.mode == modeXimalaya && a.xm != nil && c.Focused(a.xm.searchBox) {
 		a.xmSearchList(c)
 	}
+	if a.mode == modeNetease && a.ne != nil && c.Focused(a.ne.searchBox) {
+		a.neSearchList(c)
+	}
 	if p := a.activePlugin(); p != nil && c.Focused(p.searchBox) {
 		a.pluginSearchList(c)
 	}
@@ -979,6 +989,9 @@ func (a *app) view(c *ui.Context) {
 	}
 	if a.mode == modeXimalaya {
 		a.xmDialogs(c)
+	}
+	if a.mode == modeNetease {
+		a.neDialogs(c)
 	}
 	if a.mode.isPlugin() {
 		a.pluginDialogs(c)
@@ -4303,6 +4316,8 @@ func (a *app) showsPlayer() bool {
 		return a.livePlaying()
 	case modeXimalaya:
 		return false
+	case modeNetease:
+		return false
 	default:
 		if a.mode.isPlugin() {
 			return a.pluginPlaying()
@@ -4714,6 +4729,8 @@ func (a *app) refreshFunc() func() {
 		}
 	case modeXimalaya:
 		return a.xmRefreshKey
+	case modeNetease:
+		return a.neRefreshKey
 	}
 	return a.pluginActiveRefreshFunc()
 }

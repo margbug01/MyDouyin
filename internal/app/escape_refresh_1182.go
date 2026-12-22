@@ -53,6 +53,12 @@ func (a *app) refreshAtEscapeRoot() bool {
 		}
 		a.xmEnsureActiveLoaded()
 		return true
+	case modeNetease:
+		if a.ne == nil || len(a.ne.stack) != 0 || a.ne.lyricsOpen {
+			return false
+		}
+		a.neEnsureActiveLoaded()
+		return true
 	case modeLive:
 		if a.ml == nil {
 			return false

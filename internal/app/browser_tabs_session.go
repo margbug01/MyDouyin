@@ -118,6 +118,8 @@ func (a *app) browserTabHasSession(t *browserTab) bool {
 		return t.ml != nil
 	case modeXimalaya:
 		return t.xm != nil
+	case modeNetease:
+		return t.ne != nil
 	case modeDouyin, modeTikTok:
 		return t.short != nil
 	default:
@@ -200,6 +202,11 @@ func (a *app) browserCaptureCurrentIntoTab(t *browserTab) {
 		t.xm = a.xm
 		if a.xm != nil && a.browser.sharedXM == nil {
 			a.browser.sharedXM = a.xm
+		}
+	case modeNetease:
+		t.ne = a.ne
+		if a.ne != nil && a.browser.sharedNE == nil {
+			a.browser.sharedNE = a.ne
 		}
 	case modeDouyin:
 		stacks := a.stacks
@@ -488,6 +495,22 @@ func (a *app) browserEnsureSharedXM() *xmApp {
 	return s
 }
 
+func (a *app) browserEnsureSharedNE() *neApp {
+	if a.browser.sharedNE != nil {
+		return a.browser.sharedNE
+	}
+	if a.ne != nil {
+		a.browser.sharedNE = a.ne
+		return a.ne
+	}
+	prev := a.ne
+	a.ne = nil
+	s := a.ensureNE()
+	a.browser.sharedNE = s
+	a.ne = prev
+	return s
+}
+
 func (a *app) browserEnsureSharedPlugin(id string) *pluginApp {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -657,6 +680,18 @@ func (a *app) browserNewXMInstance() *xmApp {
 	return x
 }
 
+func (a *app) browserNewNEInstance() *neApp {
+	shared := a.browserEnsureSharedNE()
+	if shared == nil {
+		return newNEApp(a.neConfig(), nil)
+	}
+	n := newNEApp(a.neConfig(), shared.svc)
+	n.img = shared.img
+	n.signedIn = shared.signedIn
+	n.session = shared.session
+	return n
+}
+
 func (a *app) browserNewPluginInstance(id string) *pluginApp {
 	shared := a.browserEnsureSharedPlugin(id)
 	if shared == nil {
@@ -766,6 +801,8 @@ func (a *app) browserEnsureTabSession(t *browserTab) {
 		t.ml = a.browserNewLiveInstance()
 	case modeXimalaya:
 		t.xm = a.browserNewXMInstance()
+	case modeNetease:
+		t.ne = a.browserNewNEInstance()
 	case modeDouyin, modeTikTok:
 		t.short = a.browserNewShortSession(t.mode)
 	default:
@@ -801,6 +838,8 @@ func (a *app) splitUsesImg(im *images) bool {
 		return a.ml != nil && a.ml.img == im
 	case modeXimalaya:
 		return a.xm != nil && a.xm.img == im
+	case modeNetease:
+		return a.ne != nil && a.ne.img == im
 	default:
 		if a.split.side.isPlugin() {
 			p := a.plugins[a.resolvePluginID(a.split.side)]
@@ -966,6 +1005,15 @@ func (a *app) browserDetachTabVisuals(t *browserTab) {
 			x.accountOpen = false
 			x.manuscriptOpen = false
 			x.commentsOpen = false
+		}
+	case modeNetease:
+		if n := t.ne; n != nil {
+			if a.ne == n {
+				a.neCloseLogin()
+			}
+			n.accountOpen = false
+			n.commentsOpen = false
+			n.queueOpen = false
 		}
 	default:
 		if t.mode.isPlugin() && t.plugin != nil {
@@ -1254,6 +1302,40 @@ func (a *app) browserSuspendTabMedia(t *browserTab, backgroundOnly bool) {
 		if !backgroundOnly {
 			a.dropPicture(modeXimalaya)
 		}
+	case modeNetease:
+		n := t.ne
+		if n == nil {
+			return
+		}
+		if !backgroundOnly && a.ne == n {
+			a.neCloseLogin()
+		}
+		n.accountOpen = false
+		n.commentsOpen = false
+		n.queueOpen = false
+		pl := &n.player
+		if pl.bgStop != nil {
+			close(pl.bgStop)
+			pl.bgStop = nil
+		}
+		if pl.cancel != nil {
+			pl.cancel()
+			pl.cancel = nil
+		}
+		if pl.audio != nil {
+			if !pl.ended {
+				pl.resume = pl.position()
+			}
+			pl.audio.Close()
+			pl.audio = nil
+		}
+		pl.loading = false
+		if !a.browserOtherTabSharesImg(t.id, n.img) {
+			n.img.clear()
+		}
+		if !backgroundOnly {
+			a.dropPicture(modeNetease)
+		}
 	default:
 		if t.mode.isPlugin() && t.plugin != nil {
 			p := t.plugin
@@ -1410,6 +1492,8 @@ func (a *app) browserInstallTabPointers(t *browserTab) {
 		a.ml = t.ml
 	case modeXimalaya:
 		a.xm = t.xm
+	case modeNetease:
+		a.ne = t.ne
 	case modeDouyin:
 		if s := t.short; s != nil {
 			a.pages = s.pages
@@ -1589,6 +1673,7 @@ func (a *app) browserTeardownToClassic() {
 	a.browser.sharedTV = nil
 	a.browser.sharedML = nil
 	a.browser.sharedXM = nil
+	a.browser.sharedNE = nil
 	a.browser.sharedPlugins = nil
 	a.setVolume(a.volume, a.muted)
 }
@@ -2879,6 +2964,8 @@ func (a *app) browserRunInTab(t *browserTab, fn func()) {
 		a.ml = t.ml
 	case modeXimalaya:
 		a.xm = t.xm
+	case modeNetease:
+		a.ne = t.ne
 	case modeDouyin, modeTikTok:
 		if (savedMode == modeTikTok) != (t.mode == modeTikTok) {
 			a.browserSwapShortPlatform(t.mode == modeTikTok)

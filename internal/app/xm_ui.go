@@ -1528,6 +1528,8 @@ func (a *app) otherModeAudioPlaying() bool {
 		return true
 	case a.mode == modeFanqie && a.fq != nil && a.fq.tts.state.Playing && !a.fq.tts.state.Paused:
 		return true
+	case a.neActivelyPlaying():
+		return true
 	case a.pluginPlaying():
 		if p := a.activePlugin(); p != nil && p.player != nil && !p.player.paused && !p.player.finished {
 			return true
