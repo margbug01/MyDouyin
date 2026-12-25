@@ -116,10 +116,20 @@ func (a *app) pluginDefaultCookieAuthTab() pluginCookieAuthTab {
 // Chrome UA override), Firefox ESR on Windows WebView2 (ytVerifyPageOptions),
 // and no injected preload scripts so Google/Apple OAuth run in a pristine
 // browser context.
-func pluginCookieWebPageOptions(opts mygo.PageOptions, goos string) mygo.PageOptions {
+//
+// userAgent (manifest network.userAgent) overrides both the browser UA and the
+// Google sign-in UA. Cloudflare binds cf_clearance to the User-Agent, so a site
+// that challenges the login WebView must be verified with the exact UA the
+// plugin's own requests carry; otherwise the clearance cookie is worthless.
+func pluginCookieWebPageOptions(opts mygo.PageOptions, goos, userAgent string) mygo.PageOptions {
 	opts.UserAgent = ""
+	opts.UserAgentSuffix = ""
 	opts.PreloadScript = ""
 	opts.PreloadAllFrames = false
+	if ua := strings.TrimSpace(userAgent); ua != "" {
+		opts.UserAgent = ua
+		return opts
+	}
 	if goos == "darwin" {
 		opts.UserAgentSuffix = safariUA
 	}
@@ -590,7 +600,7 @@ func (a *app) pluginCreateCookieWebLogin(p *pluginApp, gen int) {
 		webSess = mygo.NewSession("plugin-cookie-login-" + p.id)
 		pageOpts.Session = webSess
 	}
-	pageOpts = pluginCookieWebPageOptions(pageOpts, runtime.GOOS)
+	pageOpts = pluginCookieWebPageOptions(pageOpts, runtime.GOOS, p.manifest.Network.UserAgent)
 	bgColor := onOff(pal.dark, "#16181c", "#ffffff")
 
 	// Create at about:blank first so WebKit attaches webSess's WKWebsiteDataStore

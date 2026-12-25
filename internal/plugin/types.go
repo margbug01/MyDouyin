@@ -81,6 +81,10 @@ type NetworkPolicy struct {
 	AllowedHosts           []string `json:"allowedHosts,omitempty"`
 	AllowConfiguredOrigins bool     `json:"allowConfiguredOrigins,omitempty"`
 	ImageReferer           string   `json:"imageReferer,omitempty"`
+	// UserAgent, when set, is used for the plugin's own requests (unless the
+	// script sets one) and for the built-in login WebView, so a Cloudflare
+	// clearance cookie obtained in that WebView stays valid for the script.
+	UserAgent string `json:"userAgent,omitempty"`
 }
 
 type RouteSpec struct {

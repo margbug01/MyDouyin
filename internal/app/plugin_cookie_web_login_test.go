@@ -369,7 +369,7 @@ func TestPluginCookieWebPageOptions(t *testing.T) {
 		PreloadAllFrames: true,
 	}
 
-	mac := pluginCookieWebPageOptions(dirty, "darwin")
+	mac := pluginCookieWebPageOptions(dirty, "darwin", "")
 	if mac.UserAgent != "" {
 		t.Fatalf("darwin UserAgent = %q, want empty (native WKWebView Safari UA)", mac.UserAgent)
 	}
@@ -383,7 +383,7 @@ func TestPluginCookieWebPageOptions(t *testing.T) {
 		t.Fatal("darwin lost Session")
 	}
 
-	win := pluginCookieWebPageOptions(dirty, "windows")
+	win := pluginCookieWebPageOptions(dirty, "windows", "")
 	if win.UserAgent != ytVerifyFirefoxUA {
 		t.Fatalf("windows UserAgent = %q, want %q", win.UserAgent, ytVerifyFirefoxUA)
 	}
@@ -392,6 +392,17 @@ func TestPluginCookieWebPageOptions(t *testing.T) {
 	}
 	if win.Session != sess {
 		t.Fatal("windows lost Session")
+	}
+
+	// network.userAgent wins over the Google sign-in UA (Cloudflare clearance is
+	// bound to the User-Agent).
+	ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	custom := pluginCookieWebPageOptions(dirty, "windows", ua)
+	if custom.UserAgent != ua || custom.UserAgentSuffix != "" {
+		t.Fatalf("custom UserAgent = %q suffix %q, want %q and empty suffix", custom.UserAgent, custom.UserAgentSuffix, ua)
+	}
+	if custom.PreloadScript != "" || custom.PreloadAllFrames {
+		t.Fatalf("custom UA must not inject preload scripts: script=%q allFrames=%v", custom.PreloadScript, custom.PreloadAllFrames)
 	}
 }
 

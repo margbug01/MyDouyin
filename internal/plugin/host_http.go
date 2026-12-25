@@ -1200,6 +1200,15 @@ func (rt *pluginRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 			outReq.Header.Set("Cookie", cookies)
 		}
 	}
+	// manifest network.userAgent keeps script requests on the same UA as the
+	// built-in login WebView; Cloudflare-bound clearance cookies (cf_clearance)
+	// stop working when the two differ.
+	if ua := strings.TrimSpace(rt.host.manifest.Network.UserAgent); ua != "" && outReq.Header.Get("User-Agent") != ua {
+		if outReq == req {
+			outReq = req.Clone(req.Context())
+		}
+		outReq.Header.Set("User-Agent", ua)
+	}
 	if outReq.Header.Get("Accept-Encoding") == "" && outReq.Method != http.MethodHead && outReq.Header.Get("Range") == "" {
 		if outReq == req {
 			outReq = req.Clone(req.Context())
