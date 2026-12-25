@@ -45,7 +45,8 @@ func (c *Core) marketClient() *http.Client {
 }
 
 func (c *Core) fetchMarket(ctx context.Context) []plugin.MarketItem {
-	items, _ := plugin.FetchMarket(ctx, c.marketClient(), marketSources)
+	extra := append(slices.Clone(c.env.settings.Get().PluginMarketURLs), marketSources...)
+	items, _ := plugin.FetchMarket(ctx, c.marketClient(), extra)
 	c.marketMu.Lock()
 	c.market = items
 	c.marketMu.Unlock()

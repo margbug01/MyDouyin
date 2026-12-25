@@ -555,6 +555,9 @@ type companionDesktopSettings struct {
 	DanmakuBlock []string        `json:"danmakuBlock,omitempty"`
 	TTS          json.RawMessage `json:"tts,omitempty"`
 	FQTTS        json.RawMessage `json:"fqTTS,omitempty"`
+	// PluginMarketURLs are the desktop's custom plugin-market sources; the TV
+	// merges them over the official market.
+	PluginMarketURLs []string `json:"pluginMarketURLs,omitempty"`
 }
 
 type companionSnapshot struct {
@@ -1093,22 +1096,24 @@ func nonNullRawJSON(raw json.RawMessage) json.RawMessage {
 
 func parseDesktopSettings(raw []byte) (companionDesktopSettings, error) {
 	var d struct {
-		ProxyURL     string          `json:"proxyUrl"`
-		TikTokRegion string          `json:"tiktokRegion"`
-		DanmakuBlock []string        `json:"danmakuBlock"`
-		TTS          json.RawMessage `json:"tts"`
-		FQTTS        json.RawMessage `json:"fqTTS"`
+		ProxyURL         string          `json:"proxyUrl"`
+		TikTokRegion     string          `json:"tiktokRegion"`
+		DanmakuBlock     []string        `json:"danmakuBlock"`
+		TTS              json.RawMessage `json:"tts"`
+		FQTTS            json.RawMessage `json:"fqTTS"`
+		PluginMarketURLs []string        `json:"pluginMarketURLs"`
 	}
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return companionDesktopSettings{}, errors.New("电脑设置读不出来")
 	}
 	return companionDesktopSettings{
-		HasSettings:  true,
-		ProxyURL:     d.ProxyURL,
-		TikTokRegion: d.TikTokRegion,
-		DanmakuBlock: d.DanmakuBlock,
-		TTS:          nonNullRawJSON(d.TTS),
-		FQTTS:        nonNullRawJSON(d.FQTTS),
+		HasSettings:      true,
+		ProxyURL:         d.ProxyURL,
+		TikTokRegion:     d.TikTokRegion,
+		DanmakuBlock:     d.DanmakuBlock,
+		TTS:              nonNullRawJSON(d.TTS),
+		FQTTS:            nonNullRawJSON(d.FQTTS),
+		PluginMarketURLs: normalizeMarketSources(d.PluginMarketURLs),
 	}, nil
 }
 
@@ -1130,6 +1135,9 @@ func (c *Core) applyDesktopSettings(ds companionDesktopSettings, clearManagedPro
 			patch["danmakuBlock"] = ds.DanmakuBlock
 		} else if clearManagedProxy && ds.DanmakuBlock != nil {
 			patch["danmakuBlock"] = ds.DanmakuBlock
+		}
+		if len(ds.PluginMarketURLs) > 0 {
+			patch["pluginMarketURLs"] = ds.PluginMarketURLs
 		}
 	}
 	if len(patch) > 0 {
