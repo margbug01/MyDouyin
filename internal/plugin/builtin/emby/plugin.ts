@@ -30,6 +30,7 @@ import {
   getLibraries,
   getOrCreateDeviceId,
   getPrefs,
+  isCompatOrigin,
   landscapeThumbUrl,
   normalizeBaseUrl,
   parseJSON,
@@ -2193,7 +2194,7 @@ async function resolvePlaybackInternal(episodeToken: string, preferredProviderID
     durationSec,
     resumePositionSec,
     playSessionId,
-    headers: buildEmbyHeaders(token),
+    headers: buildEmbyHeaders(token, undefined, isCompatOrigin(conn.origin)),
     apiBase: apiRoot(conn),
   };
 }

@@ -543,7 +543,7 @@ func TestEmbyManifestBundleIconAndSeedMarket(t *testing.T) {
 	if err := json.Unmarshal(b.ManifestJSON, &m); err != nil {
 		t.Fatalf("unmarshal emby manifest: %v", err)
 	}
-	if m.ID != "emby" || m.Version != "0.1.5" || m.Name != "MyEmby" || m.Label != "Emby" {
+	if m.ID != "emby" || m.Version != "0.1.6" || m.Name != "MyEmby" || m.Label != "Emby" {
 		t.Fatalf("unexpected emby manifest identity: %+v", m)
 	}
 	if m.Group != GroupVODDrama || m.AccentColor != "#52B54B" {
@@ -761,7 +761,7 @@ func TestEmbyEndToEndWorkflow(t *testing.T) {
 	embyLog.mu.Lock()
 	hasDeviceAuth := false
 	for _, h := range embyLog.authHeaders {
-		if strings.Contains(h, `Client="MyDouyin"`) && strings.Contains(h, `Device="MyDouyin"`) && strings.Contains(h, `DeviceId="`) && strings.Contains(h, `Version="0.1.5"`) {
+		if strings.Contains(h, `Client="MyDouyin"`) && strings.Contains(h, `Device="MyDouyin"`) && strings.Contains(h, `DeviceId="`) && strings.Contains(h, `Version="0.1.6"`) {
 			hasDeviceAuth = true
 			break
 		}
@@ -1270,6 +1270,61 @@ func TestEmbyEndToEndWorkflow(t *testing.T) {
 	}
 	if reg.IsConfiguredOrigin("emby", uBad) {
 		t.Fatal("expected Emby origin to be cleared after Logout")
+	}
+}
+
+// Some Emby servers (emby_boost) return CLIENT_BLOCKED for unknown client
+// names. The plugin retries as an allowed client and reuses that identity.
+func TestEmbyClientBlockedRetriesWithAllowedClient(t *testing.T) {
+	t.Parallel()
+
+	mock, log := newMockEmbyServer(t, "/emby")
+	defer mock.Close()
+
+	var blocked int
+	var blockedMu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("X-Emby-Authorization"), `Client="MyDouyin"`) {
+			blockedMu.Lock()
+			blocked++
+			blockedMu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"ErrorCode":"CLIENT_BLOCKED","Message":"this client is disabled by server administrator"}`)
+			return
+		}
+		mock.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	inst := openTestEmby(t, srv.URL, RegistryOptions{})
+	blockedMu.Lock()
+	blockedCount := blocked
+	blockedMu.Unlock()
+	if blockedCount == 0 {
+		t.Fatal("expected at least one CLIENT_BLOCKED response from the mock server")
+	}
+
+	stream, err := inst.ResolvePlayable(context.Background(), "mov_dune", "")
+	if err != nil {
+		t.Fatalf("ResolvePlayable after CLIENT_BLOCKED: %v", err)
+	}
+	if got := stream.Headers["X-Emby-Authorization"]; !strings.Contains(got, `Client="Emby for Android"`) {
+		t.Fatalf("playback X-Emby-Authorization = %q, want fallback client", got)
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if len(log.authHeaders) == 0 {
+		t.Fatal("server received no authorized requests")
+	}
+	for _, h := range log.authHeaders {
+		if strings.Contains(h, `Client="MyDouyin"`) {
+			t.Fatalf("server reached with blocked client header %q after fallback", h)
+		}
+	}
+	last := log.authHeaders[len(log.authHeaders)-1]
+	if !strings.Contains(last, `Client="Emby for Android"`) {
+		t.Fatalf("last X-Emby-Authorization = %q, want Emby for Android", last)
 	}
 }
 
