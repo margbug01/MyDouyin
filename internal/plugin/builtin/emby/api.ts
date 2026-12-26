@@ -18,7 +18,7 @@ declare const host: {
   nowMillis(): number;
 };
 
-export const PLUGIN_VERSION = "0.1.5";
+export const PLUGIN_VERSION = "0.1.6";
 export const TICKS_PER_SECOND = 10_000_000;
 export const DEFAULT_DANMU_API = "https://api.dandanplay.net";
 export const DEFAULT_TMDB_API = "https://api.themoviedb.org";
@@ -36,6 +36,11 @@ export const SEC_ACTIVE_API_KEY = "active_api_key";
 export const SEC_DRAFT_PASSWORD = "draft_password";
 export const SEC_DRAFT_API_KEY = "draft_api_key";
 export const SEC_TMDB_KEY = "tmdb_key";
+export const KV_CLIENT_COMPAT = "client_compat";
+
+export const CLIENT_NAME = "MyDouyin";
+// Some Emby servers only allow certain client names (CLIENT_BLOCKED).
+export const COMPAT_CLIENT_NAME = "Emby for Android";
 
 export type AuthMode = "password" | "apikey";
 export type PlayStrategy = "direct_first" | "transcode_first";
@@ -282,9 +287,27 @@ export function extractOrigin(raw: string): string {
   }
 }
 
-export function buildEmbyHeaders(token?: string, extra?: Record<string, string>): Record<string, string> {
+export function isCompatOrigin(origin: string): boolean {
+  return Boolean(origin) && (host.kvGet(KV_CLIENT_COMPAT) || "").trim() === origin;
+}
+
+function urlOrigin(raw: string): string {
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return "";
+  }
+}
+
+function isClientBlocked(rawText: string): boolean {
+  const body = parseJSON<{ ErrorCode?: string; errorCode?: string }>(rawText);
+  return ((body?.ErrorCode || body?.errorCode || "").toUpperCase()) === "CLIENT_BLOCKED";
+}
+
+export function buildEmbyHeaders(token?: string, extra?: Record<string, string>, compat = false): Record<string, string> {
   const deviceId = getOrCreateDeviceId();
-  let auth = `MediaBrowser Client="MyDouyin", Device="MyDouyin", DeviceId="${deviceId}", Version="${PLUGIN_VERSION}"`;
+  const client = compat ? COMPAT_CLIENT_NAME : CLIENT_NAME;
+  let auth = `MediaBrowser Client="${client}", Device="${CLIENT_NAME}", DeviceId="${deviceId}", Version="${PLUGIN_VERSION}"`;
   if (token) {
     auth += `, Token="${token}"`;
   }
@@ -418,6 +441,7 @@ export function disconnectAll(): void {
   host.secretDelete(SEC_DRAFT_PASSWORD);
   host.secretDelete(SEC_DRAFT_API_KEY);
   host.cacheSet("", "");
+  host.kvSet(KV_CLIENT_COMPAT, null);
   syncConfiguredOrigins(null, getPrefs());
 }
 
@@ -453,21 +477,31 @@ export async function embyFetchJson<T>(
     extraHeaders["Content-Type"] = "application/json";
     bodyStr = JSON.stringify(opts.body);
   }
-  const resp = await fetch(url, {
-    method,
-    headers: buildEmbyHeaders(opts?.token, extraHeaders),
-    body: bodyStr,
-  });
-  const rawText = await resp.text();
-  let data: T | null = null;
-  if (rawText) {
-    try {
-      data = JSON.parse(rawText) as T;
-    } catch {
-      data = null;
+  const send = async (compat: boolean) => {
+    const resp = await fetch(url, {
+      method,
+      headers: buildEmbyHeaders(opts?.token, extraHeaders, compat),
+      body: bodyStr,
+    });
+    const rawText = await resp.text();
+    let data: T | null = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as T;
+      } catch {
+        data = null;
+      }
     }
+    return { status: resp.status, ok: resp.ok, data, rawText };
+  };
+  const origin = urlOrigin(url);
+  const compat = isCompatOrigin(origin);
+  let res = await send(compat);
+  if (!compat && res.status === 403 && origin && isClientBlocked(res.rawText)) {
+    host.kvSet(KV_CLIENT_COMPAT, origin);
+    res = await send(true);
   }
-  return { status: resp.status, ok: resp.ok, data, rawText };
+  return res;
 }
 
 export async function embyRequest<T>(
@@ -506,19 +540,13 @@ export async function embyPostNoContent(
   const token = getActiveToken();
   if (!token) return;
   const url = buildApiUrl(conn, path, opts?.query);
-  const extraHeaders: Record<string, string> = {};
-  let bodyStr: string | undefined;
-  if (opts?.body !== undefined) {
-    extraHeaders["Content-Type"] = "application/json";
-    bodyStr = JSON.stringify(opts.body);
-  }
-  const resp = await fetch(url, {
+  const res = await embyFetchJson<unknown>(url, {
     method: opts?.method || "POST",
-    headers: buildEmbyHeaders(token, extraHeaders),
-    body: bodyStr,
+    token,
+    body: opts?.body,
   });
-  if (!resp.ok && resp.status !== 204) {
-    throw new Error(`Emby 操作失败（HTTP ${resp.status}）`);
+  if (!res.ok && res.status !== 204) {
+    throw new Error(`Emby 操作失败（HTTP ${res.status}）`);
   }
 }
 
