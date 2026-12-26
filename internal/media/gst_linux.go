@@ -515,7 +515,7 @@ func (l *Live) SetVolume(volume float64) {
 	if l.closed || l.vp == nil {
 		return
 	}
-	l.userVol = max(0, min(MaxVolumeGain, volume))
+	l.userVol = max(0, min(MaxVolumeBoost, volume))
 	l.applyVolumeLocked()
 }
 
