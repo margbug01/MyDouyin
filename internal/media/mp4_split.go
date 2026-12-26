@@ -69,6 +69,7 @@ type mp4Split struct {
 	openRange func(ctx context.Context, from, end int64) (io.ReadCloser, error)
 	videoHead []byte // head without the sound's track
 	audioHead []byte // head without the picture's, for mp4SplitReader
+	audioGap  time.Duration
 	playCtx   context.Context
 	stopSplit context.CancelFunc
 	active    atomic.Bool
@@ -137,7 +138,7 @@ func newMP4Split(r *proxyRoute, head []byte, total int64, openRange func(ctx con
 	if total < int64(len(head)) {
 		return nil
 	}
-	video, sound, ok := mp4SplitTracks(head, uint64(total))
+	video, sound, delay, ok := mp4SplitTracks(head, uint64(total))
 	if !ok {
 		return nil
 	}
@@ -147,21 +148,25 @@ func newMP4Split(r *proxyRoute, head []byte, total int64, openRange func(ctx con
 		return b
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
-	return &mp4Split{route: r, head: head, total: total, openRange: openRange, videoHead: without(sound), audioHead: without(video), playCtx: ctx, stopSplit: cancel, blocks: map[int64]*mp4Block{}}
+	return &mp4Split{
+		route: r, head: head, total: total, openRange: openRange,
+		videoHead: without(sound), audioHead: without(video), audioGap: delay,
+		playCtx: ctx, stopSplit: cancel, blocks: map[int64]*mp4Block{},
+	}
 }
 
 // mp4SplitTracks finds the two tracks of a file that can be split: only
 // fast-start, non-fragmented ones with one video and one AAC track are. With
 // either renamed in place, the offsets of all MP4 samples stay valid.
-func mp4SplitTracks(head []byte, total uint64) (video, sound mp4Box, ok bool) {
+func mp4SplitTracks(head []byte, total uint64) (video, sound mp4Box, delay time.Duration, ok bool) {
 	moov, _ := mp4ProgressiveMoov(head, total, nil, 0)
 	children, err := parseBoxes(moov.payload(head, 0), moov.payloadOffset())
 	if err != nil {
-		return mp4Box{}, mp4Box{}, false
+		return mp4Box{}, mp4Box{}, 0, false
 	}
 	for _, track := range children {
 		if track.typ == fourCC("mvex") {
-			return mp4Box{}, mp4Box{}, false
+			return mp4Box{}, mp4Box{}, 0, false
 		}
 		if track.typ != fourCC("trak") {
 			continue
@@ -169,30 +174,31 @@ func mp4SplitTracks(head []byte, total uint64) (video, sound mp4Box, ok bool) {
 		mdia := mp4Child(head, track, fourCC("mdia"))
 		hdlr := mp4Child(head, mdia, fourCC("hdlr")).payload(head, 0)
 		if len(hdlr) < 12 {
-			return mp4Box{}, mp4Box{}, false
+			return mp4Box{}, mp4Box{}, 0, false
 		}
 		minf := mp4Child(head, mdia, fourCC("minf"))
 		stbl := mp4Child(head, minf, fourCC("stbl"))
 		stsd := mp4Child(head, stbl, fourCC("stsd")).payload(head, 0)
 		if len(stsd) < 16 || binary.BigEndian.Uint32(stsd[4:8]) != 1 {
-			return mp4Box{}, mp4Box{}, false
+			return mp4Box{}, mp4Box{}, 0, false
 		}
 		switch string(hdlr[8:12]) {
 		case "vide":
 			if video.size != 0 || !mp4ClearVideoEntry(string(stsd[12:16])) {
-				return mp4Box{}, mp4Box{}, false
+				return mp4Box{}, mp4Box{}, 0, false
 			}
 			video = track
 		case "soun":
-			if sound.size != 0 || !mp4AACEntry(stsd) || !mp4SimpleAudioEdit(head, track) {
-				return mp4Box{}, mp4Box{}, false
+			delay, ok = mp4AudioDelay(head, moov, track)
+			if sound.size != 0 || !mp4AACEntry(stsd) || !ok {
+				return mp4Box{}, mp4Box{}, 0, false
 			}
 			sound = track
 		default:
-			return mp4Box{}, mp4Box{}, false
+			return mp4Box{}, mp4Box{}, 0, false
 		}
 	}
-	return video, sound, video.size != 0 && sound.size != 0
+	return video, sound, delay, video.size != 0 && sound.size != 0
 }
 
 // mp4ProgressiveMoov finds a moov before mdat. During preflight rest starts
@@ -273,24 +279,56 @@ func mp4AACEntry(stsd []byte) bool {
 	return false
 }
 
-// A single media edit can trim AAC priming. Other edit lists need a
-// decoder that follows timestamps across leading silence or timeline gaps.
-func mp4SimpleAudioEdit(head []byte, track mp4Box) bool {
+// A single media edit can trim AAC priming. Only an empty edit before
+// it can be filled without following timestamps throughout the track.
+func mp4AudioDelay(head []byte, moov, track mp4Box) (time.Duration, bool) {
 	edts := mp4Child(head, track, fourCC("edts"))
 	if edts.size == 0 {
-		return true
+		return 0, true
 	}
 	elst := mp4Child(head, edts, fourCC("elst")).payload(head, 0)
-	if len(elst) < 8 || binary.BigEndian.Uint32(elst[4:8]) != 1 {
-		return false
+	if len(elst) < 8 || elst[0] > 1 {
+		return 0, false
 	}
-	switch elst[0] {
-	case 0:
-		return len(elst) == 20 && int32(binary.BigEndian.Uint32(elst[12:16])) >= 0 && binary.BigEndian.Uint32(elst[16:]) == 1<<16
-	case 1:
-		return len(elst) == 28 && int64(binary.BigEndian.Uint64(elst[16:24])) >= 0 && binary.BigEndian.Uint32(elst[24:]) == 1<<16
+	be := binary.BigEndian
+	count := be.Uint32(elst[4:])
+	size := 12
+	if elst[0] == 1 {
+		size = 20
 	}
-	return false
+	if (count != 1 && count != 2) || len(elst) != 8+int(count)*size {
+		return 0, false
+	}
+	read := func(edit []byte) (duration uint64, start int64, rate uint32) {
+		if elst[0] == 1 {
+			return be.Uint64(edit), int64(be.Uint64(edit[8:])), be.Uint32(edit[16:])
+		}
+		return uint64(be.Uint32(edit)), int64(int32(be.Uint32(edit[4:]))), be.Uint32(edit[8:])
+	}
+	_, start, rate := read(elst[len(elst)-size:])
+	if start < 0 || rate != 1<<16 {
+		return 0, false
+	}
+	if count == 1 {
+		return 0, true
+	}
+	ticks, start, rate := read(elst[8:])
+	if start != -1 || rate != 1<<16 {
+		return 0, false
+	}
+	mvhd := mp4Child(head, moov, fourCC("mvhd")).payload(head, 0)
+	var scale uint32
+	switch {
+	case len(mvhd) >= 16 && mvhd[0] == 0:
+		scale = be.Uint32(mvhd[12:])
+	case len(mvhd) >= 24 && mvhd[0] == 1:
+		scale = be.Uint32(mvhd[20:])
+	}
+	if scale == 0 {
+		return 0, false
+	}
+	delay := time.Duration(float64(ticks) / float64(scale) * float64(time.Second))
+	return delay, delay > 0
 }
 
 // disable stops split-track serving and cancels in-flight split reads so
@@ -486,7 +524,7 @@ func (s *mp4Split) seekTo(at time.Duration) {
 // mp4SeekSpan is where in the file the picture's frame at at starts, and the
 // keyframe it is decoded from.
 func mp4SeekSpan(head []byte, total uint64, at time.Duration) (key, frame uint64, ok bool) {
-	video, _, ok := mp4SplitTracks(head, total)
+	video, _, _, ok := mp4SplitTracks(head, total)
 	if !ok {
 		return 0, 0, false
 	}

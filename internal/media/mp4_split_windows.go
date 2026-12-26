@@ -19,6 +19,7 @@ type mp4Sound struct {
 	*AudioDecoder
 	first   []float32
 	frame   int64
+	delay   int64 // frames before the first AAC sample
 	failed  atomic.Bool
 	ended   atomic.Bool
 	proxy   *mp4Split // nil for a file decoded entirely by Source Reader
@@ -34,6 +35,14 @@ func (d *mp4Sound) Close() error {
 }
 
 func (d *mp4Sound) Read(samples []float32) (int, error) {
+	// Source Reader includes the empty edit in the duration, but reads
+	// and seeks the AAC samples from zero (#1634).
+	if d.frame < d.delay {
+		n := min(int64(len(samples)/2), d.delay-d.frame)
+		clear(samples[:2*n])
+		d.frame += n
+		return int(2 * n), nil
+	}
 	if len(d.first) > 0 {
 		n := copy(samples, d.first)
 		d.first = d.first[n:]
@@ -61,9 +70,9 @@ func (d *mp4Sound) shortEOF() bool {
 
 func (d *mp4Sound) SetPosition(frame int64) error {
 	d.first = nil
-	d.frame = frame
+	d.frame = max(0, frame)
 	d.ended.Store(false)
-	err := d.AudioDecoder.SetPosition(frame)
+	err := d.AudioDecoder.SetPosition(max(0, d.frame-d.delay))
 	if err != nil {
 		d.failed.Store(true)
 	}
@@ -201,10 +210,11 @@ func openMP4Sound(source string, s *mp4Split) *mp4Sound {
 	}
 	first := make([]float32, dec.Channels())
 	n, err := dec.Read(first)
-	if err != nil || n == 0 || dec.Len() <= 0 {
+	delay := int64(s.audioGap.Seconds()*sampleRate + 0.5)
+	if err != nil || n == 0 || dec.Len() <= delay {
 		dec.Close()
 		VideoDiagf("split MP4 first audio frame: %v", err)
 		return nil
 	}
-	return &mp4Sound{AudioDecoder: dec, first: first[:n], proxy: s}
+	return &mp4Sound{AudioDecoder: dec, first: first[:n], delay: delay, proxy: s}
 }
