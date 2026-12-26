@@ -303,6 +303,53 @@ func TestMP4SplitRevertsToOriginalCDNResponse(t *testing.T) {
 	}
 }
 
+func TestMP4SplitLeadingEmptyEdit(t *testing.T) {
+	const normal = 1 << 16
+	type edit struct {
+		duration, start int64
+		rate            uint32
+	}
+	empty := edit{126000, -1, normal} // 1.4 s on the movie's 90 kHz clock
+	media := edit{774000, 1024, normal}
+	for _, tc := range []struct {
+		name  string
+		edits []edit
+		ok    bool
+		delay time.Duration
+	}{
+		{"priming", []edit{media}, true, 0},
+		{"leading silence", []edit{empty, media}, true, 1400 * time.Millisecond},
+		{"two media edits", []edit{media, media}, false, 0},
+		{"trailing silence", []edit{media, empty}, false, 0},
+		{"gap", []edit{media, empty, media}, false, 0},
+		{"dwell", []edit{{126000, -1, 0}, media}, false, 0},
+		{"double speed", []edit{empty, {774000, 0, 2 * normal}}, false, 0},
+	} {
+		for _, version := range []byte{0, 1} {
+			t.Run(fmt.Sprintf("v%d/%s", version, tc.name), func(t *testing.T) {
+				be := binary.BigEndian
+				body := be.AppendUint32(nil, uint32(len(tc.edits)))
+				for _, e := range tc.edits {
+					if version == 0 {
+						body = be.AppendUint32(body, uint32(e.duration))
+						body = be.AppendUint32(body, uint32(e.start))
+					} else {
+						body = be.AppendUint64(body, uint64(e.duration))
+						body = be.AppendUint64(body, uint64(e.start))
+					}
+					body = be.AppendUint32(body, e.rate)
+				}
+				edts := buildMP4Box("edts", buildMP4FullBox("elst", version, 0, body))
+				data, _ := mp4SplitFixture("mp4a", false, 6, edts)
+				_, _, delay, ok := mp4SplitTracks(data, uint64(len(data)))
+				if ok != tc.ok || delay != tc.delay {
+					t.Fatalf("split=%v delay=%v, want %v and %v", ok, delay, tc.ok, tc.delay)
+				}
+			})
+		}
+	}
+}
+
 func TestMP4SplitRequiresProgressiveAAC(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -315,7 +362,7 @@ func TestMP4SplitRequiresProgressiveAAC(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data, _ := mp4SplitFixture(test.codec, test.fragmented, 2*(mp4SplitBlock+vodHeadCacheSize))
-			if _, _, ok := mp4SplitTracks(data[:vodHeadCacheSize], uint64(len(data))); ok {
+			if _, _, _, ok := mp4SplitTracks(data[:vodHeadCacheSize], uint64(len(data))); ok {
 				t.Fatal("an unsupported MP4 splits")
 			}
 		})
@@ -895,7 +942,7 @@ func readMP4ProxyRange(t *testing.T, target string, from, to int) []byte {
 	return data
 }
 
-func mp4SplitFixture(audioCodec string, fragmented bool, mdatSize int) (data []byte, audioType int) {
+func mp4SplitFixture(audioCodec string, fragmented bool, mdatSize int, edits ...[]byte) (data []byte, audioType int) {
 	track := func(handler, codec string, entry []byte) []byte {
 		hdlr := buildMP4FullBox("hdlr", 0, 0, append(make([]byte, 4), handler...))
 		stsd := buildMP4FullBox("stsd", 0, 0, append([]byte{0, 0, 0, 1}, buildMP4Box(codec, entry)...))
@@ -909,6 +956,10 @@ func mp4SplitFixture(audioCodec string, fragmented bool, mdatSize int) (data []b
 	ftyp := buildMP4Box("ftyp", []byte("isom\x00\x00\x00\x01isom"))
 	videoTrack := track("vide", "avc1", make([]byte, 78))
 	audioTrack := track("soun", audioCodec, append(make([]byte, 28), buildESDS([2]byte{0x11, 0x90})...))
+	if len(edits) > 0 {
+		videoTrack = append(buildMVHD(90000, 3), videoTrack...)
+		audioTrack = buildMP4Box("trak", append(edits[0], audioTrack[8:]...))
+	}
 	moovBody := append(videoTrack, audioTrack...)
 	if fragmented {
 		moovBody = append(moovBody, buildMP4Box("mvex", nil)...)
