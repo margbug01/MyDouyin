@@ -60,23 +60,59 @@ func envTruthy(v string) bool {
 func probeGStreamerHWDecoders() (hevc, av1 bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	for _, plugin := range []string{"va", "nvcodec"} {
+	plugins := []string{"va", "vaapi", "nvcodec"}
+	promoted := promotedGStreamerFeatures(os.Getenv("GST_PLUGIN_FEATURE_RANK"))
+	if promoted["vulkanh265dec"] || promoted["vulkanav1dec"] {
+		plugins = append(plugins, "vulkan")
+	}
+	for _, plugin := range plugins {
 		out, err := exec.CommandContext(ctx, "gst-inspect-1.0", plugin).Output()
 		if err != nil {
 			continue
 		}
-		s := string(out)
-		if strings.Contains(s, "vah265dec:") || strings.Contains(s, "nvh265dec:") {
-			hevc = true
-		}
-		if strings.Contains(s, "vaav1dec:") || strings.Contains(s, "nvav1dec:") {
-			av1 = true
-		}
+		h, a := parseGStreamerHWDecoders(plugin, string(out), promoted)
+		hevc = hevc || h
+		av1 = av1 || a
 		if hevc && av1 {
 			return hevc, av1
 		}
 	}
 	return hevc, av1
+}
+
+func promotedGStreamerFeatures(rankEnv string) map[string]bool {
+	if strings.TrimSpace(rankEnv) == "" {
+		return nil
+	}
+	out := make(map[string]bool)
+	for entry := range strings.SplitSeq(rankEnv, ",") {
+		name, rank, ok := strings.Cut(strings.TrimSpace(entry), ":")
+		if !ok {
+			continue
+		}
+		name = strings.TrimSpace(name)
+		rank = strings.ToLower(strings.TrimSpace(rank))
+		if name != "" && rank != "" && rank != "0" && rank != "none" {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+func parseGStreamerHWDecoders(plugin, inspectOut string, promoted map[string]bool) (hevc, av1 bool) {
+	switch plugin {
+	case "va":
+		return strings.Contains(inspectOut, "vah265dec:"), strings.Contains(inspectOut, "vaav1dec:")
+	case "vaapi":
+		return strings.Contains(inspectOut, "vaapih265dec:"), strings.Contains(inspectOut, "vaapiav1dec:")
+	case "nvcodec":
+		return strings.Contains(inspectOut, "nvh265dec:"), strings.Contains(inspectOut, "nvav1dec:")
+	case "vulkan":
+		return promoted["vulkanh265dec"] && strings.Contains(inspectOut, "vulkanh265dec:"),
+			promoted["vulkanav1dec"] && strings.Contains(inspectOut, "vulkanav1dec:")
+	default:
+		return false, false
+	}
 }
 
 // SupportsHEVCHardware reports whether the local GPU exposes a GStreamer VA-API

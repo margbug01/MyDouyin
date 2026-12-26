@@ -102,3 +102,28 @@ func TestLiveCloseAsyncAndShutdown(t *testing.T) {
 		t.Fatal("ShutdownPlayback timed out")
 	}
 }
+
+func TestPromotedGStreamerFeatures(t *testing.T) {
+	t.Parallel()
+	got := promotedGStreamerFeatures("vulkanh265dec:MAX, vulkanav1dec:0, vulkanh264dec:none, badentry")
+	if !got["vulkanh265dec"] {
+		t.Fatal("expected vulkanh265dec to be promoted")
+	}
+	if got["vulkanav1dec"] || got["vulkanh264dec"] {
+		t.Fatalf("unexpected zero/none rank promotions: %+v", got)
+	}
+}
+
+func TestParseGStreamerHWDecoders(t *testing.T) {
+	t.Parallel()
+	if h, a := parseGStreamerHWDecoders("vaapi", "  vaapih265dec: ...\n  vaapiav1dec: ...\n", nil); !h || !a {
+		t.Fatalf("vaapi = (%v, %v), want (true, true)", h, a)
+	}
+	if h, a := parseGStreamerHWDecoders("vulkan", "  vulkanh265dec: ...\n  vulkanav1dec: ...\n", nil); h || a {
+		t.Fatalf("unpromoted vulkan = (%v, %v), want (false, false)", h, a)
+	}
+	promoted := promotedGStreamerFeatures("vulkanh265dec:MAX")
+	if h, a := parseGStreamerHWDecoders("vulkan", "  vulkanh265dec: ...\n  vulkanav1dec: ...\n", promoted); !h || a {
+		t.Fatalf("promoted vulkan = (%v, %v), want (true, false)", h, a)
+	}
+}
