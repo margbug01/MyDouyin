@@ -59,9 +59,9 @@
   text-shadow: 1px 1px 2px black, -1px -1px 2px black;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .bullets span { width: 100%; animation: drift 7s linear forwards; }
+  .bullets span { width: 100%; animation: drift 7s linear forwards; will-change: transform; }
 }
-@keyframes drift { from { transform: translateX(100%); } to { transform: translateX(-100%); } }
+@keyframes drift { from { transform: translate3d(100%, 0, 0); } to { transform: translate3d(-100%, 0, 0); } }
 .reader, .reader-tools, .reader-pager { max-width: 48rem; margin: 1rem auto; }
 .reader-tools select { flex: 1; min-width: 0; }
 .reader-pager { justify-content: space-between; }
