@@ -79,7 +79,7 @@ MyDouyin 基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建，在一个
 | `⌘3` / `Ctrl+3` | **哔哩哔哩（MyBili）** | 个性化 App / 网页双推荐源、多账号借用大会员 4K 流、海外多 CDN DASH 加速、纯 Go 批量下载、收藏夹批量管理、分段弹幕与三标签登录 | [哔哩哔哩指南](guides/bilibili.md) |
 | `⌘3` / `Ctrl+3` | **YouTube（MyYouTube）** | 纯 Go SABR 硬解（无 Node / yt-dlp）、多语言原声音轨切换、中英双语字幕、章节抽屉与 YouTube TV 一键 OAuth2 登录 | [YouTube / 人人指南](guides/youtube-renren.md) |
 | `⌘4` / `Ctrl+4` | **人人视频（MyRenren）** | 美剧 / 韩剧 / 日剧 / 电影 / 动漫纯 Go 直连、阿里云 CDN 容灾、全部/精选弹幕跳转与短信 / 扫码 / 网页三方式登录 | [YouTube / 人人指南](guides/youtube-renren.md#人人视频模式myrenren) |
-| `⌘4` / `Ctrl+4` | **影视（MyTV / TVBox）** | TVBox 订阅（FongMi / 摸鱼源 / alist-tvbox）、OpenList / WebDAV 网盘、纯 Go MKV 多音轨与内嵌字幕、M3U 直播、DLNA 投屏与可选 T3 引擎 | [MyTV 影视指南](guides/mytv-tvbox.md) |
+| `⌘4` / `Ctrl+4` | **影视（MyTV / TVBox）** | TVBox 订阅（FongMi / 摸鱼源 / alist-tvbox）、跨平台纯 JS `type: 3` Runtime、OpenList / WebDAV 网盘、纯 Go MKV 多音轨与内嵌字幕、M3U 直播、DLNA 投屏与可选 JAR/Python 引擎 | [MyTV 影视指南](guides/mytv-tvbox.md) |
 | `⌘5` / `Ctrl+5` | **聚合直播（MyLive）** | 虎牙 / 斗鱼 / B 站 / 抖音四平台纯 Go 直连、`1x1` 到 `2x2` 五种多宫格布局、主画面互换、300% 音量增益、实时弹幕与小窗轮切 | [聚合直播指南](guides/mylive.md) |
 | `⌘6` / `Ctrl+6` | **番茄小说（MyFanqie）** | 免登录直读免费章节、段评/章评/书评同步、50–2000 字/分自动阅读、云书架与进度自动推进、离线/OpenAI 听书、分栏伴读与自定义书源 | [番茄 / 喜马拉雅指南](guides/fanqie-ximalaya.md) |
 | `⌘6` / `Ctrl+6` | **喜马拉雅（MyXimalaya）** | 有声书与播客、文稿抽屉、`nyx` 云端历史跨端续播、切去读小说时底部迷你条后台常驻播放、极速版收听时长解锁 | [番茄 / 喜马拉雅指南](guides/fanqie-ximalaya.md#喜马拉雅模式myximalaya) |

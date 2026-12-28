@@ -22,7 +22,7 @@ func (c *Client) ProbeSites(ctx context.Context, sites []Site, onDone func(SiteP
 	var targets []Site
 	spiders := c.companionReady()
 	for _, s := range sites {
-		if (s.Type.Supported() || s.Type == SiteSpider && spiders) && s.API != "" {
+		if (s.Type.Supported() || s.Type == SiteSpider && (spiders || s.IsJSSpider())) && s.API != "" {
 			targets = append(targets, s)
 		}
 	}
@@ -32,7 +32,7 @@ func (c *Client) ProbeSites(ctx context.Context, sites []Site, onDone func(SiteP
 	var cbMu sync.Mutex
 	loaded := map[string]chan struct{}{} // by JAR, closed once it is
 	for _, s := range targets {
-		if s.Type != SiteSpider || s.Jar == "" || loaded[s.Jar] != nil {
+		if s.Type != SiteSpider || s.IsJSSpider() || s.Jar == "" || loaded[s.Jar] != nil {
 			continue
 		}
 		ready := make(chan struct{})

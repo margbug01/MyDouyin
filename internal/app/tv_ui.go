@@ -439,7 +439,7 @@ func (a *app) tvSitePill(c *ui.Context, t *tvApp) {
 	name := "选择站点"
 	var badge string
 	if s, ok := t.activeSite(); ok {
-		name, badge = s.Name, s.Type.Label()
+		name, badge = s.Name, s.ProtocolLabel()
 	}
 	b := ui.ButtonBase(c.Key("tv-site-pill")).Row().Height(30).Padding(0, 8, 0, 11).Gap(6).Radius(15).
 		AlignItems(ui.Center).FocusRing(false).Shrink(1).MinWidth(0).Label(tl("切换站点：" + name))
@@ -573,7 +573,7 @@ func (a *app) tvSiteMenu(c *ui.Context, t *tvApp) {
 					ui.Text(c, tl("不可搜")).FontSize(10.5).TextColor(pal.faint).SingleLine()
 				}
 				tvLatencyBadge(c, t, s.Key)
-				tvProtoBadge(c, s.Type.Label())
+				tvProtoBadge(c, s.ProtocolLabel())
 				ui.Box(c).Size(14, 14).Center().Children(func() {
 					if active {
 						ui.Icon(c, iconCheck).Size(14, 14).TextColor(pal.accent)
@@ -636,7 +636,7 @@ func (a *app) tvFormats(c *ui.Context, t *tvApp, key string) {
 			}
 		})
 		for _, s := range []string{
-			"安卓 JAR / 脚本站点（type 3）要先在「设置 → MyTV」装好安卓源引擎",
+			"安卓 JAR / Python 站点（type 3）要先在「设置 → MyTV」装好安卓源引擎",
 			"PG 订阅（/sub/pg）大多是安卓站点，装好安卓源引擎就能用；alist-tvbox 用户也可以用后台「系统配置 → T4 接口」里的 /t4/{token} 地址，不用装引擎",
 		} {
 			ui.Text(c, tl("· "+s)).FontSize(11.5).LineHeight(1.5).TextColor(pal.faint)
@@ -736,7 +736,7 @@ func (a *app) tvDiagBanner(c *ui.Context, t *tvApp) {
 	}
 	msg := d.Hint
 	if msg == "" {
-		msg = fmt.Sprintf("有 %d 个安卓站点（JAR / 脚本，type 3）暂时用不了，装好安卓源引擎就能用", d.SkippedType3)
+		msg = fmt.Sprintf("有 %d 个安卓站点（JAR / Python，type 3）暂时用不了，装好安卓源引擎就能用", d.SkippedType3)
 	}
 	winW, _ := a.roomSize(c)
 	inset := pageMargin(winW - a.pageLeft())
@@ -1808,8 +1808,8 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 						tvProtoBadge(c, tag)
 					}
 				})
-				ui.Text(c, tl(onOff(compReady(st), "只有订阅里的安卓 JAR / 脚本站点（type 3）需要它，普通订阅和网盘用不到",
-					"只有订阅里的安卓 JAR / 脚本站点（type 3）需要它，普通订阅和网盘用不到。安装包自带 Java，不用另装"))).FontSize(12).TextColor(pal.faint)
+				ui.Text(c, tl(onOff(compReady(st), "只有订阅里的安卓 JAR / Python 站点（type 3）需要它，纯 JS、普通订阅和网盘用不到",
+					"只有订阅里的安卓 JAR / Python 站点（type 3）需要它，纯 JS、普通订阅和网盘用不到。安装包自带 Java，不用另装"))).FontSize(12).TextColor(pal.faint)
 			})
 			switch {
 			case st.Running:
@@ -2220,8 +2220,11 @@ func (a *app) tvSubsPanel(c *ui.Context, t *tvApp) {
 				if t.loaded != nil {
 					d := t.loaded.Diag
 					summary := fmt.Sprintf("支持 %d 个站源 · %d 个直播源", len(t.sites()), len(t.loaded.Lives))
-					if d.EnabledType3 > 0 {
-						summary += fmt.Sprintf(" · 已启用 %d 个 T3 源", d.EnabledType3)
+					if d.EnabledQuickJS > 0 {
+						summary += fmt.Sprintf(" · 内置 JS Runtime 已启用 %d 个源", d.EnabledQuickJS)
+					}
+					if enabledJar := d.EnabledType3 - d.EnabledQuickJS; enabledJar > 0 {
+						summary += fmt.Sprintf(" · 已启用 %d 个 T3 引擎源", enabledJar)
 					}
 					if d.SkippedType3 > 0 {
 						summary += fmt.Sprintf(" · 已跳过 %d 个 T3 站点", d.SkippedType3)

@@ -37,7 +37,7 @@ const (
 	tvHubSearchSites       = 8
 	tvProbeTimeout         = 12 * time.Second
 	tvSpiderProbeTimeout   = 3 * time.Minute // T3: a cold JAR, then 100 sites at up to 5 s, 6 at a time
-	tvRemotePrefix         = "remote:" // SiteKey of a search hit or history entry from a RemoteLibrary
+	tvRemotePrefix         = "remote:"       // SiteKey of a search hit or history entry from a RemoteLibrary
 )
 
 // tvSiteTimeout returns the request timeout for site; type-3 spiders need more
@@ -2911,7 +2911,7 @@ func tvErrorText(err error) string {
 	case errors.Is(err, tvbox.ErrEmptySubscription):
 		return "订阅为空或无法解析"
 	case errors.Is(err, tvbox.ErrUnsupportedType3):
-		return "该站点是安卓 JAR / 脚本爬虫（type 3），在「设置 → MyTV」一键安装安卓源引擎后就能用"
+		return "该站点是安卓 JAR / Python 爬虫（type 3），在「设置 → MyTV」一键安装安卓源引擎后就能用"
 	case errors.Is(err, tvbox.ErrNoPlayableURL):
 		if detail, ok := strings.CutPrefix(err.Error(), tvbox.ErrNoPlayableURL.Error()+": "); ok && strings.TrimSpace(detail) != "" {
 			return strings.TrimSpace(detail)

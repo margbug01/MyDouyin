@@ -305,6 +305,9 @@ func (t *tvboxMode) localOnly() bool {
 func dexCandidate(s tvbox.Site) bool { return tvbox.DexSpider(s.API, s.Jar) }
 
 func (t *tvboxMode) androidSite(s tvbox.Site) (works, skipped bool) {
+	if s.IsJSSpider() {
+		return true, false
+	}
 	if s.Type == tvbox.SiteSpider && !dexCandidate(s) && t.localOnly() {
 		return false, true
 	}
@@ -327,7 +330,7 @@ func (t *tvboxMode) engineError(sites []tvbox.Site, skippedDex int, search bool)
 		if candidate {
 			return localT3Err(nil)
 		}
-		return ErrUnsupported("本机 T3 只支持含 classes.dex 的 JAR，不能运行 Python（.py）或 JS 脚本。请换用 DEX、CMS 或 T4 片源")
+		return ErrUnsupported("本机 T3 只支持含 classes.dex 的 JAR，不能运行 Python（.py）。纯 JS 源由内置 JavaScript Runtime 直接执行；请换用 DEX、JS、CMS 或 T4 片源")
 	}
 	e := ErrNeedCompanion(tvboxNeedCompanion)
 	if search {
@@ -1002,7 +1005,7 @@ func allSpiderSites(sites []tvbox.Site) bool {
 		return false
 	}
 	for _, s := range sites {
-		if s.Type != tvbox.SiteSpider {
+		if s.Type != tvbox.SiteSpider || s.IsJSSpider() {
 			return false
 		}
 	}

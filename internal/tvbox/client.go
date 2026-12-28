@@ -69,6 +69,9 @@ type Client struct {
 
 	compOnce sync.Once
 	comp     *companion // type-3 engine, created on first use
+
+	quickOnce sync.Once
+	quick     *quickJSManager
 }
 
 var _ CineService = (*Client)(nil)
@@ -1084,7 +1087,8 @@ func (c *Client) Search(ctx context.Context, site Site, keyword string, page int
 // SearchSites searches sites concurrently (at most 6 at a time, each bounded
 // by site.Timeout seconds or 8s), calling onHit as each finishes. The returned
 // hits follow the order of sites; sites that cannot search are left out, as
-// are type-3 sites while the T3 engine is not ready.
+// are JAR type-3 sites while the T3 engine is not ready. Pure JavaScript
+// spiders run locally without that engine.
 func (c *Client) SearchSites(ctx context.Context, sites []Site, keyword string, onHit func(SearchHit)) []SearchHit {
 	hits := make([]SearchHit, len(sites))
 	used := make([]bool, len(sites))
@@ -1095,7 +1099,7 @@ func (c *Client) SearchSites(ctx context.Context, sites []Site, keyword string, 
 	spiders := c.companionReady()
 	android := c.androidSpider()
 	for i, s := range sites {
-		if !s.CanSearch() || s.Type == SiteSpider && !spiders {
+		if !s.CanSearch() || s.Type == SiteSpider && !spiders && !s.IsJSSpider() {
 			continue
 		}
 		used[i] = true
@@ -1103,7 +1107,7 @@ func (c *Client) SearchSites(ctx context.Context, sites []Site, keyword string, 
 		go func(i int, s Site) {
 			defer wg.Done()
 			hit := SearchHit{SiteKey: s.Key, SiteName: s.Name}
-			if s.Type == SiteSpider && android == nil {
+			if s.Type == SiteSpider && !s.IsJSSpider() && android == nil {
 				// Start/probe the engine once outside the per-site budget; errors surface below.
 				compOnce.Do(func() { _, _ = c.StartCompanion(ctx) })
 			}
@@ -1204,6 +1208,8 @@ func (c *Client) Play(ctx context.Context, site Site, flag, epURL string) (*Play
 		var err error
 		if site.Type == SiteT4 {
 			data, err = c.t4Call(ctx, site, url.Values{"play": {epURL}, "flag": {flag}})
+		} else if site.IsJSSpider() {
+			data, err = c.quickJSSpiderCall(ctx, site, "playerContent", map[string]string{"flag": flag, "id": epURL})
 		} else {
 			data, err = c.spiderCall(ctx, site, "playerContent", map[string]string{"flag": flag, "id": epURL})
 		}

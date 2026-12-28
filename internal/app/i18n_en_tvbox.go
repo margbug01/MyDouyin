@@ -2,6 +2,8 @@ package app
 
 // enTextTVBox: MyTV / TVBox UI, player, Quark auth, and scraper messages.
 var enTextTVBox = map[string]string{
+	" · 内置 JS Runtime 已启用 %d 个源": " · Built-in JS Runtime enabled for %d sources",
+	" · 已启用 %d 个 T3 引擎源":         " · %d T3 engine sources enabled",
 	// tv_player.go
 	"网盘「%s」已被移除":           "Cloud drive \"%s\" was removed",
 	"请先添加 TVBox 订阅":        "Add a TVBox subscription first",
@@ -208,7 +210,7 @@ var enTextTVBox = map[string]string{
 	"应用程序":                         "Applications",
 	"「外部播放」会用 %s 打开":               "\"External play\" opens with %s",
 	"订阅为空或无法解析":                    "Subscription is empty or can't be parsed",
-	"该站点是安卓 JAR / 脚本爬虫（type 3），在「设置 → MyTV」一键安装安卓源引擎后就能用": "This site is an Android JAR / script spider (type 3). Install the Android source engine in \"Settings → MyTV\" to use it",
+	"该站点是安卓 JAR / Python 爬虫（type 3），在「设置 → MyTV」一键安装安卓源引擎后就能用": "This site is an Android JAR / Python spider (type 3). Install the Android source engine in \"Settings → MyTV\" to use it",
 	"站点没有返回可播放的地址":                              "The site didn't return a playable URL",
 	"站点没有返回内容：影片可能已下架，或站点暂时打不开":                 "The site returned nothing: the title may be gone, or the site is down for now",
 	"该线路需要网页嗅探或解析，建议用外部播放器打开或换一条线路":             "This source needs web sniffing or parsing. Try an external player or a different source",
@@ -258,7 +260,7 @@ var enTextTVBox = map[string]string{
 	"CMS 接口（JSON / XML）":           "CMS API (JSON / XML)",
 	"M3U / TXT 直播源":                "M3U / TXT live sources",
 	"名称|接口地址，一行一个":                 "Name|API URL, one per line",
-	"安卓 JAR / 脚本站点（type 3）要先在「设置 → MyTV」装好安卓源引擎":                                                 "Android JAR / script sites (type 3) need the Android source engine installed in \"Settings → MyTV\" first",
+	"安卓 JAR / Python 站点（type 3）要先在「设置 → MyTV」装好安卓源引擎":                                            "Android JAR / Python sites (type 3) need the Android source engine installed in \"Settings → MyTV\" first",
 	"PG 订阅（/sub/pg）大多是安卓站点，装好安卓源引擎就能用；alist-tvbox 用户也可以用后台「系统配置 → T4 接口」里的 /t4/{token} 地址，不用装引擎": "PG subscriptions (/sub/pg) are mostly Android sites and work once the Android source engine is installed. alist-tvbox users can also use the /t4/{token} URL from \"System config → T4 API\" in its admin panel, no engine needed",
 	"先添加一个片源": "Add a source first",
 	"MyTV 自己不带影片，添加片源后就能看片、搜索和看直播": "MyTV has no titles of its own. Add a source to watch, search and view live TV",
@@ -269,8 +271,8 @@ var enTextTVBox = map[string]string{
 	"或者，我有订阅地址": "Or, I have a subscription URL",
 	"添加":        "Add",
 	"名称（可选）":    "Name (optional)",
-	"粘贴订阅链接（http:// 或 https:// 开头），也可以粘贴整段配置":     "Paste a subscription link (starting with http:// or https://), or paste a whole config",
-	"有 %d 个安卓站点（JAR / 脚本，type 3）暂时用不了，装好安卓源引擎就能用": "%d Android sites (JAR / script, type 3) can't be used yet. Install the Android source engine to use them",
+	"粘贴订阅链接（http:// 或 https:// 开头），也可以粘贴整段配置":         "Paste a subscription link (starting with http:// or https://), or paste a whole config",
+	"有 %d 个安卓站点（JAR / Python，type 3）暂时用不了，装好安卓源引擎就能用": "%d Android sites (JAR / Python, type 3) can't be used yet. Install the Android source engine to use them",
 	"安装安卓源引擎": "Install Android source engine",
 	"不再提示":    "Don't show again",
 	"这个订阅没有桌面端可用的点播站点":       "This subscription has no on-demand sites that work on desktop",
@@ -352,8 +354,8 @@ var enTextTVBox = map[string]string{
 	"已就绪（打开 T3 源自动启动）":       "Ready (starts automatically when you open a T3 source)",
 	"已找到引擎包，缺少 Java 17+ 运行时": "Engine package found, missing Java 17+ runtime",
 	"未安装": "Not installed",
-	"只有订阅里的安卓 JAR / 脚本站点（type 3）需要它，普通订阅和网盘用不到":                 "Only Android JAR / script sites (type 3) in a subscription need it; regular subscriptions and cloud drives don't",
-	"只有订阅里的安卓 JAR / 脚本站点（type 3）需要它，普通订阅和网盘用不到。安装包自带 Java，不用另装": "Only Android JAR / script sites (type 3) in a subscription need it; regular subscriptions and cloud drives don't. The package bundles Java, no separate install needed",
+	"只有订阅里的安卓 JAR / Python 站点（type 3）需要它，纯 JS、普通订阅和网盘用不到":                 "Only Android JAR / Python sites (type 3) need it; pure JS sources, regular subscriptions, and cloud drives don't",
+	"只有订阅里的安卓 JAR / Python 站点（type 3）需要它，纯 JS、普通订阅和网盘用不到。安装包自带 Java，不用另装": "Only Android JAR / Python sites (type 3) need it; pure JS sources, regular subscriptions, and cloud drives don't. The package bundles Java, no separate install needed",
 	"重载爬虫":  "Reload spiders",
 	"停止":    "Stop",
 	"启动中…":  "Starting…",
@@ -470,8 +472,8 @@ var enTextTVBox = map[string]string{
 	"tvbox: 解压 %s 失败：%w":                            "tvbox: couldn't extract %s: %w",
 	// ../tvbox/decoder.go
 	"检测到 PG / alist-tvbox 订阅：里面的安卓站点要先在「设置 → MyTV」一键安装安卓源引擎；alist-tvbox 也可以改用后台「系统配置 → T4 接口」里的独立 T4 地址（形如 http://服务器:4567/t4/{t4token}），不用装引擎。": "PG / alist-tvbox subscription detected: its Android sites need the Android source engine first, a one-click install under \"Settings → MyTV\". For alist-tvbox you can instead use the standalone T4 address from its admin panel's \"System settings → T4 API\" (like http://server:4567/t4/{t4token}), no engine needed.",
-	"这个订阅的 %d 个站点都是 type 3（安卓 JAR / 脚本爬虫），在「设置 → MyTV」一键安装安卓源引擎后就能用，或换用 T4 / CMS 订阅。":                                                            "All %d sites in this subscription are type 3 (Android JAR / script spiders). Install the Android source engine in one click under \"Settings → MyTV\" to use them, or switch to a T4 / CMS subscription.",
-	"已跳过 %d 个 type 3（安卓 JAR / 脚本爬虫）站点，在「设置 → MyTV」一键安装安卓源引擎后就能用。":                                                                                "Skipped %d type 3 (Android JAR / script spider) sites. Install the Android source engine in one click under \"Settings → MyTV\" to use them.",
+	"这个订阅的 %d 个站点都是 type 3（安卓 JAR / Python 爬虫），在「设置 → MyTV」一键安装安卓源引擎后就能用，或换用纯 JS / T4 / CMS 订阅。":                                                 "All %d sites in this subscription are type 3 (Android JAR / Python spiders). Install the Android source engine under \"Settings → MyTV\", or switch to a pure-JS / T4 / CMS subscription.",
+	"已跳过 %d 个 type 3（安卓 JAR / Python 爬虫）站点，在「设置 → MyTV」一键安装安卓源引擎后就能用。":                                                                           "Skipped %d type 3 (Android JAR / Python spider) sites. Install the Android source engine under \"Settings → MyTV\" to use them.",
 	"内置直播": "Built-in live",
 	// ../tvbox/discover.go
 	"热门电影": "Popular movies",

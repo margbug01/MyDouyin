@@ -294,7 +294,10 @@ func (c configLoader) parseConfig(ctx context.Context, text, subURL, finalURL, d
 	for _, rs := range rc.Sites {
 		cfg.Diag.TotalSites++
 		t := SiteType(rs.Type.v)
-		if t == SiteSpider && !spiders {
+		api := strings.TrimSpace(string(rs.API))
+		jar := firstNonEmpty(string(rs.Jar), string(rc.Spider))
+		quickJS := t == SiteSpider && JSModuleAPI(resolveSpiderAPI(finalURL, api)) && strings.TrimSpace(jar) == ""
+		if t == SiteSpider && !spiders && !quickJS {
 			cfg.Diag.SkippedType3++
 			if rs.Hide.v != 1 && DexSpider(string(rs.API), firstNonEmpty(string(rs.Jar), string(rc.Spider))) {
 				cfg.Diag.SkippedDex++
@@ -304,13 +307,15 @@ func (c configLoader) parseConfig(ctx context.Context, text, subURL, finalURL, d
 			}
 			continue
 		}
-		api := strings.TrimSpace(string(rs.API))
 		if !(t.Supported() || t == SiteSpider) || api == "" || rs.Hide.v == 1 {
 			continue
 		}
 		if t == SiteSpider {
 			api = resolveSpiderAPI(finalURL, api)
 			cfg.Diag.EnabledType3++
+			if quickJS {
+				cfg.Diag.EnabledQuickJS++
+			}
 		} else {
 			api = unwrapLocalProxyURL(resolveRef(finalURL, api))
 		}
@@ -422,9 +427,9 @@ func diagHint(d LoadDiagnostics) string {
 	case d.HasAlistPG && d.EnabledType3 == 0:
 		return "检测到 PG / alist-tvbox 订阅：里面的安卓站点要先在「设置 → MyTV」一键安装安卓源引擎；alist-tvbox 也可以改用后台「系统配置 → T4 接口」里的独立 T4 地址（形如 http://服务器:4567/t4/{t4token}），不用装引擎。"
 	case d.SkippedType3 > 0 && d.SupportedSites == 0:
-		return fmt.Sprintf("这个订阅的 %d 个站点都是 type 3（安卓 JAR / 脚本爬虫），在「设置 → MyTV」一键安装安卓源引擎后就能用，或换用 T4 / CMS 订阅。", d.SkippedType3)
+		return fmt.Sprintf("这个订阅的 %d 个站点都是 type 3（安卓 JAR / Python 爬虫），在「设置 → MyTV」一键安装安卓源引擎后就能用，或换用纯 JS / T4 / CMS 订阅。", d.SkippedType3)
 	case d.SkippedType3 > 0:
-		return fmt.Sprintf("已跳过 %d 个 type 3（安卓 JAR / 脚本爬虫）站点，在「设置 → MyTV」一键安装安卓源引擎后就能用。", d.SkippedType3)
+		return fmt.Sprintf("已跳过 %d 个 type 3（安卓 JAR / Python 爬虫）站点，在「设置 → MyTV」一键安装安卓源引擎后就能用。", d.SkippedType3)
 	}
 	return ""
 }

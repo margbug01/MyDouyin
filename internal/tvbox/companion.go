@@ -1025,6 +1025,9 @@ type spiderReply struct {
 // spiderCall runs one spider method in the companion and returns the
 // method's JSON payload (TVBox's homeContent/categoryContent/... shape).
 func (c *Client) spiderCall(ctx context.Context, site Site, method string, fields map[string]string) ([]byte, error) {
+	if site.IsJSSpider() {
+		return c.quickJSSpiderCall(ctx, site, method, fields)
+	}
 	if !c.companionReady() {
 		return nil, ErrUnsupportedType3
 	}

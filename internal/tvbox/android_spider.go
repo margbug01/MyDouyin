@@ -58,8 +58,9 @@ type androidResult struct {
 }
 
 // DexSpider reports whether a type-3 site names a Java spider class in a
-// JAR, the only kind an Android DEX engine runs; a script path or URL api
-// (drpy .js, .py) needs the desktop engine.
+// JAR, the only kind an Android DEX engine runs. Pure ES-module .js entries
+// are routed to the cross-platform QuickJS-compatible runtime instead; .py
+// still needs the desktop companion engine.
 func DexSpider(api, jar string) bool {
 	api = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(api), "csp_"), "com.github.catvod.spider.")
 	return strings.TrimSpace(jar) != "" && api != "" && !strings.ContainsAny(api, "./:?#")

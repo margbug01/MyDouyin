@@ -525,7 +525,7 @@ func TestTVImportBrowseCategoryAndFilter(t *testing.T) {
 	if tv.activeSiteKey != "alist" || len(tv.sites()) != 2 {
 		t.Fatalf("site = %q, supported = %d", tv.activeSiteKey, len(tv.sites()))
 	}
-	if _, ok := tt.Find("有 1 个安卓站点（JAR / 脚本，type 3）暂时用不了，装好安卓源引擎就能用"); !ok {
+	if _, ok := tt.Find("有 1 个安卓站点（JAR / Python，type 3）暂时用不了，装好安卓源引擎就能用"); !ok {
 		t.Fatal("diagnostics banner missing")
 	}
 	if st := tvbox.NewStore(a.tvDir()).LoadState(); st.ActiveSubID == "" || len(st.Subscriptions) != 1 {
@@ -2977,7 +2977,7 @@ func TestTVCompanionT3SitesVisible(t *testing.T) {
 
 	tv.subDialogOpen = true
 	tvFrames(a, tt, 1)
-	if want := "支持 3 个站源 · 1 个直播源 · 已启用 1 个 T3 源"; !tt.HasText(want) {
+	if want := "支持 3 个站源 · 1 个直播源 · 已启用 1 个 T3 引擎源"; !tt.HasText(want) {
 		t.Fatalf("订阅管理 lacks %q", want)
 	}
 }

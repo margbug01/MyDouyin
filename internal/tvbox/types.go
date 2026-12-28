@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
+	"path"
 	"strings"
 	"time"
 )
@@ -19,7 +21,7 @@ const (
 
 var (
 	ErrEmptySubscription = errors.New("tvbox: no subscription configured")
-	ErrUnsupportedType3  = errors.New("tvbox: type 3 Android JAR/script spiders are not supported locally")
+	ErrUnsupportedType3  = errors.New("tvbox: type 3 JAR/Python spiders are not supported locally")
 	ErrNoPlayableURL     = errors.New("tvbox: no playable stream url returned")
 	ErrNeedWebSniff      = errors.New("tvbox: stream requires web sniffing or external parse")
 	ErrNoExternalPlayer  = errors.New("tvbox: no external player available")
@@ -66,7 +68,7 @@ func (t SiteType) Label() string {
 	case SiteT4:
 		return "T4"
 	case SiteSpider:
-		return "T3 JAR"
+		return "T3"
 	default:
 		return "其他"
 	}
@@ -133,6 +135,34 @@ type Site struct {
 	Timeout     int               `json:"timeout,omitempty"`
 }
 
+// IsJSSpider reports whether this type-3 entry is an ES module that the
+// built-in JavaScript runtime can execute directly on every platform.
+func (s Site) IsJSSpider() bool {
+	return s.Type == SiteSpider && JSModuleAPI(s.API) && strings.TrimSpace(s.Jar) == ""
+}
+
+func (s Site) ProtocolLabel() string {
+	if s.IsJSSpider() {
+		return "JS"
+	}
+	return s.Type.Label()
+}
+
+// JSModuleAPI reports whether api identifies a JavaScript module rather than
+// a Java class. TVBox commonly appends query parameters to .js URLs.
+func JSModuleAPI(api string) bool {
+	raw := strings.TrimSpace(api)
+	if raw == "" || strings.HasPrefix(raw, "csp_") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	name := raw
+	if err == nil {
+		name = u.Path
+	}
+	return strings.EqualFold(path.Ext(name), ".js") || strings.EqualFold(path.Ext(name), ".mjs")
+}
+
 // CanSearch reports whether the site allows keyword search.
 func (s Site) CanSearch() bool {
 	return (s.Type.Supported() || s.Type == SiteSpider) && s.API != "" && s.Searchable != 0
@@ -165,6 +195,7 @@ type LoadDiagnostics struct {
 	TotalSites     int
 	SupportedSites int
 	EnabledType3   int
+	EnabledQuickJS int
 	SkippedType3   int
 	SkippedDex     int // of SkippedType3, the DEX JAR spiders an Android engine could run
 	SkippedNames   []string

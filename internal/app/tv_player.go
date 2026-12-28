@@ -197,7 +197,7 @@ func (tp *tvPlayer) sourceLabel() string {
 	if tp.remoteLib != nil {
 		return tvJoin(tp.site.Name, tp.remoteLib.Kind.Label())
 	}
-	return tvJoin(tp.site.Name, tp.site.Type.Label())
+	return tvJoin(tp.site.Name, tp.site.ProtocolLabel())
 }
 
 func (tp *tvPlayer) title() string {
