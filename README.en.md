@@ -125,7 +125,7 @@ curl -fsSL https://mydouyin.pages.dev/mydouyin/install.sh | sh
 
 - **Android Standard (Android 6.0+)**: Install `mydouyin-tv-<version>-universal.apk` if unsure, or the smaller `arm64-v8a` (64-bit) / `armeabi-v7a` (32-bit) build matching your OS ABI.
 - **Legacy Android 5.1 (API 22) TVs**: Install `mydouyin-tv-api22-<version>-<abi>.apk` (separate package `dev.margbug.mydouyin.tv.legacy`).
-- **iOS / iPadOS Unsigned Sideload (iOS / iPadOS 15.0+)**: Download `mydouyin-ios-<version>-unsigned.ipa` and sideload with TrollStore (including iOS 15.0–16.6.1 & iPadOS 16), SideStore, AltStore, or Sideloadly.
+- **iOS / iPadOS Unsigned Sideload (iOS / iPadOS 15.0+)**: Download `mydouyin-ios-<version>-unsigned.ipa` and sideload with TrollStore (including iOS 15.0–16.6.1 & iPadOS 16), SideStore, AltStore, or Sideloadly. Add `https://mydouyin.pages.dev/mydouyin/sidestore-source.json` as a SideStore / AltStore source.
 - Full ABI guide, TCL / Thunderbird TV installation steps, and companion pairing live in [Android & Companion guide](guides/en/android-tv-and-companion.md).
 
 ### 3. Headless Docker companion server (NAS / Linux)
