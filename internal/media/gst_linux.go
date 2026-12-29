@@ -101,7 +101,7 @@ func probeGstInspect() (hwDecoders, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gstProbeWait)
 	defer cancel()
 	var listed strings.Builder
-	plugins := []string{"va", "vaapi", "nvcodec", "rockchipmpp"}
+	plugins := []string{"va", "vaapi", "nvcodec"}
 	if strings.Contains(os.Getenv("GST_PLUGIN_FEATURE_RANK"), "vulkan") { // counts only ranked up
 		plugins = append(plugins, "vulkan")
 	}
@@ -113,7 +113,16 @@ func probeGstInspect() (hwDecoders, error) {
 		}
 		listed.Write(out)
 	}
-	return hwDecodersFrom(gstInspectHas(listed.String())), nil
+	hw := hwDecodersFrom(gstInspectHas(listed.String()))
+	// Rockchip's mppvideodec handles several codecs. Its name alone
+	// doesn't tell us whether this build accepts HEVC.
+	if !hw.hevc {
+		cmd := exec.CommandContext(ctx, tool, "--no-colors", "mppvideodec")
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		out, err := cmd.Output()
+		hw.hevc = err == nil && gstInspectHEVCSink(string(out))
+	}
+	return hw, nil
 }
 
 func probeGstRegistry() (hwDecoders, error) {

@@ -12,7 +12,7 @@ import (
 // GStreamer's hardware decoders, which Linux plays HEVC and AV1 with: VA-API's
 // (the va plugin's and the older vaapi's), NVDEC's and Vulkan's.
 var (
-	gstHEVCDecoders = []string{"mppvideodec", "vah265dec", "vaapih265dec", "nvh265dec", "vulkanh265dec"}
+	gstHEVCDecoders = []string{"vah265dec", "vaapih265dec", "nvh265dec", "vulkanh265dec"}
 	gstAV1Decoders  = []string{"vaav1dec", "vaapiav1dec", "nvav1dec", "vulkanav1dec"}
 )
 
@@ -46,6 +46,23 @@ func gstRankedUp(ranks, element string) bool {
 // names element ("vah265dec: VA-API H.265 Decoder").
 func gstInspectHas(out string) func(string) bool {
 	return func(element string) bool { return strings.Contains(out, element+":") }
+}
+
+// gstInspectHEVCSink checks the input pad templates in gst-inspect-1.0 output.
+func gstInspectHEVCSink(out string) bool {
+	var sink, caps bool
+	for line := range strings.Lines(out) {
+		switch {
+		case !strings.HasPrefix(line, "    "):
+			sink = strings.HasPrefix(line, "  SINK template:")
+			caps = false
+		case !strings.HasPrefix(line, "      "):
+			caps = sink && strings.TrimSpace(line) == "Capabilities:"
+		case caps && strings.TrimSpace(line) == "video/x-h265":
+			return true
+		}
+	}
+	return false
 }
 
 // gstRegistryMagic opens every GStreamer registry cache (gstregistrybinary.h).
