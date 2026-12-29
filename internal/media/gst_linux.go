@@ -101,7 +101,7 @@ func probeGstInspect() (hwDecoders, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gstProbeWait)
 	defer cancel()
 	var listed strings.Builder
-	plugins := []string{"va", "vaapi", "nvcodec"}
+	plugins := []string{"va", "vaapi", "nvcodec", "rockchipmpp"}
 	if strings.Contains(os.Getenv("GST_PLUGIN_FEATURE_RANK"), "vulkan") { // counts only ranked up
 		plugins = append(plugins, "vulkan")
 	}

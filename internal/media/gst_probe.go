@@ -12,7 +12,7 @@ import (
 // GStreamer's hardware decoders, which Linux plays HEVC and AV1 with: VA-API's
 // (the va plugin's and the older vaapi's), NVDEC's and Vulkan's.
 var (
-	gstHEVCDecoders = []string{"vah265dec", "vaapih265dec", "nvh265dec", "vulkanh265dec"}
+	gstHEVCDecoders = []string{"mppvideodec", "vah265dec", "vaapih265dec", "nvh265dec", "vulkanh265dec"}
 	gstAV1Decoders  = []string{"vaav1dec", "vaapiav1dec", "nvav1dec", "vulkanav1dec"}
 )
 
