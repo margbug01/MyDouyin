@@ -1,5 +1,18 @@
 # PROGRESS
 
+## 桌面 MyAcFun 页面按 MyBili 视频社区布局接线（2026-12-29）
+
+- **根因**：AcFun 是纯插件（`group: video_community`），但没声明 `layout` 和 `cardAspect`，落进通用影视点播页：7 列竖海报（`1.42:1`）裁切 16:9 封面，文案全是「影视库 / 热播影视精选与你的续看片单」；通用频道栏又只放行 `vod_drama`，AcFun 清单里的分区和直播频道到不了界面。卡片解析还丢了接口已有的 `userName` / `userId` / 播放量与搜索时长字段。核心适配层 `mode_plugin.go` 也没读 `manifest.cardAspect`，默认写死 `2:3`。
+- **做法**：新增插件布局 `layout: "video"`（`plugin.LayoutVideo`，桌面 `plugin_video.go`），AcFun 声明 `cardAspect: "16:9"` 并把插件版本升到 `0.1.3`（内嵌新版在内存里覆盖已装的旧种子）。侧边栏显示首页与各分区/直播频道，每个频道配专属线性 SVG 图标（`builtin/acfun/icons/`，清单 `channels[].icon` 引用，`stroke="currentColor"` 跟随主题）；顶部为 MyBili 式频道胶囊与「热门 / 最新」排序（`rankScore` / `createTime`）/刷新。非直播分区走官方分页流接口 `POST /rest/pc-direct/channel/resource/query/match`（`channelId, sortField, page`），支持连续下滑自动翻页；「推荐」用 9 个官方视频分区每次轮转 2 个的无状态混合流，按批推进各分区上游页码、交叉混排且不截断丢弃条目。另修复真实搜索 `pageNum` 实为总页数（恒 20）导致 `has_more` 恒 false 的问题。4 列 16:9 卡片带播放量、时长、UP 主/主播名，搜索复用同一视频卡片与文案；核心 `cardAspect` 尊重 `manifest.CardAspect`。详情与播放页继续走现有通用双栏观看页 + 弹幕/评论。
+- **验证**：`ui.Tester` 离屏真渲染像素断言封面 16:9、UP 主与时长、切频道/排序、第 2 页追加保留第 1 页，以及模拟鼠标滚轮向下滚触发 `autoPager` 自动加载 24→48 条；8 个图标 SVG 全部可解析且指针两两不同；真联网渲染验证初始 59 条经滚轮下滑自动追加到 238 条；`ACFUN_LIVE=1` 线上探针通过（分区 p1=30/p2=30 零重叠、推荐混合 p1=59/p2=59、搜索 p1=30/p2=30 且 `has_more=true`、真实弹幕 18、评论 50、FLV HTTP 200）；plugin、core 全量短测试与根包不变量、`go vet`（含 `GOOS=windows`）通过；新 Dev 包已装到 `/Applications/MyDouyin Dev.app` 并以 `--mode acfun` 打开（独立 `Douyin-dev` 配置目录，未动正式版进程）。
+- **头像与 A 站表情（同日补充，插件 `0.1.4`）**：卡片页脚与播放页顶栏用 `pluginAvatar` 显示真圆形 UP 头像与昵称（加载中先显首字）。新增 `emojis()` 钩子（`plugin.Emojier`，KV 缓存 24h）合并现代包 `getUserEmotion`（`[emot=acfun,<id>/]`，871 个）与经典家族图床 `cdn.aixifan.com/.../<family>/<code>.gif`（`ac`/`ac2`/`td`/`brd`/`blizzard`/`ais`），键名为完整方括号原文；通用 `pluginNoteEmojiRe` 内长上限由 16 放宽到 32 以覆盖 `[emot=blizzard,07/]`（内长 17），仍只替换命中映射的 key。真联网离屏渲染实测 50 条真实评论识别 35 处行内表情并正常画出 PNG/GIF（静态首帧）与评论头像，内嵌 GIF 暂为静态首帧（与宿主其它插件表情一致）。
+- **UP 主主页直达（同日补充，插件 `0.1.5`）**：新增 `userProfile` 钩子（`userInfo?userId=` + `relation/getCounts`，返回头像、签名、认证、精确粉丝/关注数、获赞与投稿数、IP 属地），`BrowseCatalog` 支持 `Filters["list"] = "user:<id>:"` 走官方 `quickViewId=ac-space-video-list` 分页片段接口（20 条/页，`newest`/`hotest` 排序，剥离 `fetch-stream` 尾标与 HTML 实体解码、封面去裁剪后缀）。卡片改为封面按钮/标题按钮/独立 UP 按钮三区（左对齐圆形头像 + 昵称），播放页顶栏 UP 行和评论区作者名也可点击进主页；作者页为 `pluginVideoUserView`（头像资料卡 + 16:9 投稿视频网格，资料后到时回填作者头像昵称），不再渲染成笔记瀑布流。移动端 `authorFeed` 复用同一 `userProfile`/`user:` 列表契约。实测点 UP 不误播、返回保留原列表；真联网「在下淘子」粉丝 30293、投稿第 1/2 页各 20 条且 ID 不重叠。
+- **已知局限 / 未实测**：
+  - `query/match` 上游 `total` 统一报 10000，接近真实末页时单页条数可能不足 30，代码以「本页无新增卡片」或达到 `total` 边界停止翻页；上游单个频道可返回量以服务端实际库存为准。
+  - 多分 P 视频仍只播第 1 P：网页 `?p=2` 不改变 `window.videoInfo.currentVideoId`，换 P 需另接前端播放器取流接口，本次未做。
+  - 没给当前终端「屏幕录制」权限，系统级窗口截图只返回占位缩略图；实际窗口观感以同代码离屏真渲染图核对，Dev 窗口已留给用户直接看。
+  - 未做 AcFun 账号扫码登录、关注动态与云端观看记录同步（原纯插件也未声明登录能力）。
+
 ## 移动端波次 J：B 站合集下一集、抖音搜索变快、观看上报（#1759 #1690 #1713，2026-12-28，安卓、电视和 iOS）
 
 - **#1759 B 站合集点「下一集」没反应**

@@ -2824,7 +2824,7 @@ func (a *app) pluginWatchHeader(c *ui.Context, p *pluginApp, pl *pluginPlayer) {
 			if showInteract {
 				collected := (pl.detail.Social != nil && pl.detail.Social.Collected) || (pl.card.Social != nil && pl.card.Social.Collected)
 				colLbl := onOff(collected, "已收藏", "收藏")
-				colBtn := ui.ButtonBase(c.Key(prefix+"-head-collect")).Height(24).PaddingX(10).Radius(6).
+				colBtn := ui.ButtonBase(c.Key(prefix + "-head-collect")).Height(24).PaddingX(10).Radius(6).
 					AlignItems(ui.Center).FocusRing(false).Disabled(pl.interactBusy[plugin.InteractCollect]).Label(tl(colLbl))
 				if collected {
 					colBtn.Background(pal.accent.Alpha(0.16)).Border(1, pal.accent.Alpha(0.45))
@@ -2840,7 +2840,7 @@ func (a *app) pluginWatchHeader(c *ui.Context, p *pluginApp, pl *pluginPlayer) {
 
 				watched := pl.detail.Card.Watched || pl.card.Watched || (pl.detail.Social != nil && pl.detail.Social.Liked)
 				watchLbl := onOff(watched, "已看", "标记已看")
-				watchBtn := ui.ButtonBase(c.Key(prefix+"-head-watched")).Height(24).PaddingX(10).Radius(6).
+				watchBtn := ui.ButtonBase(c.Key(prefix + "-head-watched")).Height(24).PaddingX(10).Radius(6).
 					AlignItems(ui.Center).FocusRing(false).Disabled(pl.interactBusy[plugin.InteractWatched]).Label(tl(watchLbl))
 				if watched {
 					cOk := ui.Hex("#10B981")
@@ -2872,6 +2872,23 @@ func (a *app) pluginWatchHeader(c *ui.Context, p *pluginApp, pl *pluginPlayer) {
 			}
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if pluginIsVideo(p) {
+				if upName := pluginVideoCardUploader(card); upName != "" {
+					if card.AuthorID != "" {
+						upBtn := ui.ButtonBase(c.Key(prefix + "-head-up")).Row().Gap(6).Height(24).AlignItems(ui.Center).FocusRing(false).Label(rawStr(upName))
+						upBtn.Children(func() {
+							a.pluginAvatar(c, p, card.AvatarURL, upName, 22)
+							rawText(c, upName).FontSize(12).FontWeight(boldWeight(600)).TextColor(onOff(upBtn.Hovered(), pal.accent, pal.muted)).SingleLine()
+						})
+						if upBtn.Clicked() {
+							a.pluginOpenUser(p, plugin.NoteUser{ID: card.AuthorID, Name: upName})
+						}
+					} else {
+						a.pluginAvatar(c, p, card.AvatarURL, upName, 22)
+						rawText(c, upName).FontSize(12).FontWeight(boldWeight(600)).TextColor(pal.muted).SingleLine()
+					}
+				}
+			}
 			if s := strings.TrimSpace(card.Score); s != "" && s != "0" && s != "0.0" {
 				rawText(c, "★ "+s).FontSize(12).FontWeight(boldWeight(600)).TextColor(ui.Hex("#ff9f43")).SingleLine()
 			}

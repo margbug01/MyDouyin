@@ -3,8 +3,8 @@ package app
 import (
 	"fmt"
 	"hash/fnv"
-	"strconv"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -268,6 +268,12 @@ func (a *app) pluginView(c *ui.Context) {
 					a.pluginCalendarView(c, p)
 				case pluginRootAISearch:
 					a.pluginAISearchView(c, p)
+				case pluginRootHome:
+					if pluginIsVideo(p) {
+						a.pluginVideoHomeView(c, p)
+					} else {
+						a.pluginHomeView(c, p)
+					}
 				default:
 					a.pluginHomeView(c, p)
 				}
@@ -291,6 +297,15 @@ func (a *app) pluginDockState(p *pluginApp) func(dockSpec) dockState {
 		case pluginIsSocialFeed(p):
 			cur, _ := p.waterfallChannel()
 			return dockState{on: p.listPage() == nil && ch == cur.ID, click: func() { a.pluginWaterfallSelect(p, ch) }}
+		case pluginIsVideo(p):
+			chID, _ := strings.CutPrefix(sp.id, pluginDockChannel)
+			if chID == "" {
+				chID = pluginVideoCurrentChannel(p).ID
+			}
+			return dockState{
+				on:    len(p.stack) == 0 && p.root == pluginRootHome && chID == pluginVideoCurrentChannel(p).ID,
+				click: func() { a.pluginVideoSelectChannel(p, chID) },
+			}
 		}
 		root := pluginRootKind(sp.root)
 		return dockState{on: len(p.stack) == 0 && p.root == root, click: func() { a.pluginSelectRootFor(p, root) }}
@@ -939,6 +954,10 @@ func (a *app) pluginPosterCardWithAspect(
 	openInTab func(background bool),
 	scopeAspects ...string,
 ) {
+	if pluginIsVideo(p) {
+		a.pluginVideoCard(c, p, key, card, cardW, badgeOverride, onPick, openInTab, scopeAspects...)
+		return
+	}
 	card = p.bindPoster(card)
 	title := pluginFirstNonEmpty(card.Title, card.ID)
 	isRadio := isRadioCard(p, card)
@@ -986,7 +1005,7 @@ func (a *app) pluginPosterCardWithAspect(
 			if hasScore || card.Watched {
 				ui.Row(c).Absolute().Top(8).Right(8).Gap(4).AlignItems(ui.Center).Children(func() {
 					if card.Watched {
-						ui.Row(c.Key(key+":watched")).Height(20).PaddingX(6).Radius(5).
+						ui.Row(c.Key(key + ":watched")).Height(20).PaddingX(6).Radius(5).
 							AlignItems(ui.Center).Background(ui.Hex("#10B981").Alpha(0.88)).Children(func() {
 							ui.Text(c, tl("已看")).FontSize(10.5).FontWeight(boldWeight(700)).TextColor(white).SingleLine()
 						})
@@ -1315,7 +1334,7 @@ func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
 		bar := pluginStickyBarContainer(c, barPrefix+"-cat-filters", floating, 14, 16, 10, 12)
 		bar.Children(func() {
 			if len(dynChs) > 0 {
-				ui.Row(c.Key(barPrefix+"-cat-channels")).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Row(c.Key(barPrefix + "-cat-channels")).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 					ui.Text(c, tl("媒体库")).FontSize(12.5).FontWeight(boldWeight(600)).TextColor(pal.faint).Margin(0, 4, 0, 0)
 					for _, ch := range dynChs {
 						chItem := ch
@@ -1641,6 +1660,9 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 		return
 	}
 	inset, cols, cardW := a.pluginPosterLayout(c)
+	if pluginIsVideo(p) {
+		inset, cols, cardW, _ = a.pluginVideoGridLayout(c)
+	}
 	l := pg.search
 	prefix := "pl-" + p.id
 	hasAI := p.hasCap(plugin.CapAISearch)
@@ -1668,6 +1690,8 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 					foundMsg = fmt.Sprintf("共找到 %d 条相关帖子", len(l.items))
 				} else if pluginIsWaterfall(p) {
 					foundMsg = fmt.Sprintf("共找到 %d 篇相关笔记", len(l.items))
+				} else if pluginIsVideo(p) {
+					foundMsg = fmt.Sprintf("共找到 %d 个相关视频", len(l.items))
 				}
 				ui.Text(c, tl(foundMsg)).FontSize(12.5).TextColor(pal.muted)
 			}
@@ -1698,6 +1722,8 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 				searchLoad = "正在搜索帖子…"
 			} else if pluginIsWaterfall(p) {
 				searchLoad = "正在搜索笔记…"
+			} else if pluginIsVideo(p) {
+				searchLoad = "正在搜索视频…"
 			}
 			ui.Text(c, tl(searchLoad)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
@@ -1714,6 +1740,8 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 				emptyMsg = "没有找到相关帖子"
 			} else if pluginIsWaterfall(p) {
 				emptyMsg = "没有找到相关笔记"
+			} else if pluginIsVideo(p) {
+				emptyMsg = "没有找到相关视频"
 			}
 			ui.Text(c, tl(emptyMsg)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return

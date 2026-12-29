@@ -158,7 +158,9 @@ type Manifest struct {
 	// Layout "waterfall" (LayoutWaterfall): the desktop shows the plugin's
 	// channels in its sidebar and their notes as a masonry of covers, as
 	// xiaohongshu.com does. Layout "timeline" (LayoutTimeline): 3-column
-	// microblog stream, as x.com does.
+	// microblog stream, as x.com does. Layout "video" (LayoutVideo): a
+	// horizontal video community grid with channel pills and channels in
+	// the sidebar, as bilibili.com does.
 	Layout           string         `json:"layout,omitempty"`
 	Player           PlayerSpec     `json:"player,omitzero"`
 	CardAspect       string         `json:"cardAspect,omitempty"`
@@ -384,6 +386,9 @@ const LayoutFeed = "feed"
 
 // LayoutTimeline is Manifest.Layout for a microblog timeline site (MyTwitter).
 const LayoutTimeline = "timeline"
+
+// LayoutVideo is Manifest.Layout for a horizontal video community (MyAcFun).
+const LayoutVideo = "video"
 
 // ContentKindGallery opens a photo post through detail, without episode or stream requests.
 const ContentKindGallery = "gallery"
