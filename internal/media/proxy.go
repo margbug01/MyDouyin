@@ -3123,7 +3123,9 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Cloudflare in front of such a CDN at times gzips the segment
 		// even for a Range request that did not ask for it (2026-12-01).
 		gz := bytes.HasPrefix(head, []byte{0x1f, 0x8b, 0x08})
-		if off := tsStart(head); gz || off > 0 || (off == 0 && strings.HasPrefix(strings.ToLower(ct), "image/")) {
+		fixAUD := (runtime.GOOS == "darwin" || runtime.GOOS == "ios") && !route.passthrough
+		off := tsStart(head)
+		if gz || off > 0 || (off == 0 && strings.HasPrefix(strings.ToLower(ct), "image/")) {
 			// MPEG-TS behind a fake image header: the player would take it
 			// for a picture. Serve the bare TS, sized, for the player's own
 			// Range (Media Foundation asks for "bytes=0-").
@@ -3143,11 +3145,17 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				serveBytesWithRange(w, r, ct, data)
 				return
 			}
+			if fixAUD {
+				fixAVCDelimiters(data[off:])
+			}
 			route.sampleSegmentAudio(data[off:], "ts")
 			serveBytesWithRange(w, r, "video/mp2t", data[off:])
 			return
 		}
 		body = br
+		if fixAUD && off == 0 {
+			body = &avcTSReader{src: br}
+		}
 	}
 	if kind := segmentAudioKind(leaf); kind != "" && method == http.MethodGet && wholeResponse(resp) && !route.hasEncryption.Load() && route.claimSegmentAudio() {
 		body = &segmentTee{r: body, buf: make([]byte, 0, segmentAudioMax), kind: kind, done: route.segmentAudio}
