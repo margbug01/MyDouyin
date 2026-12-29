@@ -1117,7 +1117,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 		}
 	}
 	a.douyinDoubleClick = s.DouyinDoubleClick
-	if a.douyinDoubleClick < doubleLike || a.douyinDoubleClick > doubleNone {
+	if a.douyinDoubleClick < doubleLike || a.douyinDoubleClick > doubleLocalBookmark {
 		a.douyinDoubleClick = doubleLike
 	}
 	a.doubleSpaceLike = s.DoubleSpaceLike == nil || *s.DoubleSpaceLike
@@ -2859,7 +2859,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			qualityRow("douyinQuality", "视频清晰度", "视频清晰度选择", a.quality, qualityChoices, a.setQuality)
 			qualityRow("douyinLiveQuality", "直播清晰度", "直播清晰度选择", a.liveQuality, dyLiveQualityChoices, a.setLiveQuality)
 			s.row("双击视频画面", "仅影响鼠标左键，双击空格仍为点赞", func() {
-				labels := []string{doubleLike: "点赞", doubleFullscreen: "全屏", doublePlayPause: "播放/暂停", doubleNone: "无"}
+				labels := []string{doubleLike: "点赞", doubleFullscreen: "全屏", doublePlayPause: "播放/暂停", doubleNone: "无", doubleLocalBookmark: "加入本地收藏夹"}
 				s.seg("douyinDoubleClick", "双击视频画面", labels[a.douyinDoubleClick], labels, func(v string) {
 					a.douyinDoubleClick = dyDoubleClick(slices.Index(labels, v))
 				})

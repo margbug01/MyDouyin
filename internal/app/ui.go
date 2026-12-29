@@ -2384,6 +2384,7 @@ const (
 	doubleFullscreen
 	doublePlayPause
 	doubleNone
+	doubleLocalBookmark
 )
 
 // The system can still report a double click after the first click toggled playback.
@@ -2493,6 +2494,11 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 				}
 				if action == doubleFullscreen {
 					a.toggleFullScreen()
+					break
+				}
+				if action == doubleLocalBookmark {
+					a.localBookmarkOn(s)
+					a.pictureTap = pictureTap{slot: s, nav: started.nav, at: ev.Time}
 					break
 				}
 				a.likeOn(s)
