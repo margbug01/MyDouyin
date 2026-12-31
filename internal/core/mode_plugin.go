@@ -197,6 +197,7 @@ type pluginMode struct {
 	activePlays  map[string]pluginPlayMeta
 	playSessions map[string]*pluginPlaySession
 	private      map[string]ReadProgress // where books were read to in 无痕模式, by book
+	authGrace    pluginAuthGrace
 }
 
 func newPluginMode(e *env, reg *plugin.Registry, id string) (adapter, error) {
@@ -2899,11 +2900,32 @@ func (p *pluginMode) Recent(context.Context) ([]hub.Item, error) {
 	return out, nil
 }
 
-func (p *pluginMode) Auth(ctx context.Context) AuthState {
+func (p *pluginMode) probeAuth(ctx context.Context) (plugin.AuthInfo, error) {
 	actx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	st, err := p.inst.AuthStatus(actx)
-	signedIn := err == nil && st.SignedIn
+	return p.inst.AuthStatus(actx)
+}
+
+func (p *pluginMode) Auth(ctx context.Context) AuthState {
+	gen := p.authGrace.snapshot()
+	st, err := p.probeAuth(ctx)
+	now := time.Now()
+	signedIn := false
+	switch {
+	case err != nil:
+		// Cloudflare can challenge a probe without the cookies being gone;
+		// keep a recent confirmed sign-in for a while. A site that answers
+		// signed_in:false explicitly below still signs the user out at once.
+		if p.authGrace.active(gen, now) {
+			signedIn = true
+			st = plugin.AuthInfo{}
+		}
+	case st.SignedIn:
+		signedIn = true
+		p.authGrace.cache(gen, now)
+	default:
+		p.authGrace.invalidate(gen)
+	}
 	account := ""
 	if signedIn {
 		account = adaptFirst(st.Nickname, st.UserID)
@@ -2978,6 +3000,7 @@ func (p *pluginMode) ImportAuth(ctx context.Context, raw []byte) (AuthState, err
 		return AuthState{}, errBadRequest("导入" + p.label() + " Cookie 失败：" + err.Error())
 	}
 	p.Trim()
+	p.authGrace.clear()
 	return p.Auth(ctx), nil
 }
 
@@ -3279,6 +3302,7 @@ func extractPluginCookieDepth(raw []byte, depth int) (string, error) {
 
 func (p *pluginMode) Logout(ctx context.Context) error {
 	p.Trim()
+	p.authGrace.clear()
 	return p.inst.Logout(ctx)
 }
 
