@@ -989,6 +989,7 @@ func (a *app) view(c *ui.Context) {
 	if a.dragTrack.settle() {
 		c.Invalidate()
 	}
+	a.downloadFloat(c) // the floating 下载 dock, under the dialogs that follow
 	a.settingsOver(c)
 	a.sessionVaultDialog(c)
 	a.webview2RuntimeDialog(c)
