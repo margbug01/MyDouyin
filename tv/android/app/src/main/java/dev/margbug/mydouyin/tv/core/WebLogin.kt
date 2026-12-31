@@ -39,7 +39,15 @@ data class WebLogin(
 
     fun ownsUrl(url: String): Boolean = domains.any { httpsUrlIsOn(url, it) }
 
-    fun allowsNavigation(url: String): Boolean = ownsUrl(url) || popupHosts.any { httpsUrlIsOn(url, it) }
+    /** Cloudflare's challenges run in an iframe on their own host; embedded browsers must not block it. */
+    private val cloudflareChallengeHosts = listOf("challenges.cloudflare.com")
+
+    fun allowsNavigation(url: String): Boolean {
+        if (url == "about:blank" || url == "about:srcdoc") return true
+        return ownsUrl(url) ||
+            popupHosts.any { httpsUrlIsOn(url, it) } ||
+            cloudflareChallengeHosts.any { httpsUrlIsOn(url, it) }
+    }
 
     fun userAgentFor(mode: Mode, systemUserAgent: String): String = userAgent.ifEmpty {
         WebLoginSite.forMode(mode)?.desktopUserAgent(systemUserAgent) ?: WebLoginSite.desktopUserAgent()
