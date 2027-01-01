@@ -34,7 +34,7 @@ const (
 	h5eHostString           = "https://tv.cctv.com"
 	h5eCacheFileName        = "cctv_h5e_live.worker.js"
 	h5eWasmCacheDirName     = "cctv_h5e_wasm_cache"
-	h5eDiscoveryVersion     = 2
+	h5eDiscoveryVersion     = 3
 	h5ePageSize             = 65536
 	h5eDefaultIdleTimeout   = 60 * time.Second
 	h5ePlayerJSON           = `{"h5player":{"ver":20190904,"md5":"c7ed5a71dbe4dee1a2ba171f660ee98d","BTime":"2019-09-04-20:25:10"}}`
@@ -75,7 +75,7 @@ type h5eDiscoveryCache struct {
 	ExportJsMalloc string
 	ExportJsFree   string
 	ExportUpdate   string
-	ExportLiveDec  [9]string // 1..8 -> _CNTV_jsdecLive1..8
+	ExportLiveDec  [9]string // 0..8 -> _CNTV_jsdecLive0..8
 	HostImports    map[string]h5eHostImportKind
 }
 
@@ -256,7 +256,7 @@ func (w *WazeroH5E) loadDiscoveryCache(shaHex string) (*h5eDiscoveryCache, bool)
 	if art.Version != h5eDiscoveryVersion || art.ScriptSHA256 != shaHex || len(art.WasmBytes) == 0 || len(art.MemSnapshot) == 0 {
 		return nil, false
 	}
-	if art.ExportJsMalloc == "" || art.ExportJsFree == "" || art.ExportUpdate == "" || art.ExportLiveDec[8] == "" {
+	if art.ExportJsMalloc == "" || art.ExportJsFree == "" || art.ExportUpdate == "" || art.ExportLiveDec[0] == "" || art.ExportLiveDec[8] == "" {
 		return nil, false
 	}
 	return &art, true
@@ -860,10 +860,10 @@ func discoverH5EWithMoeJS(jsBytes []byte, shaHex string, compCache wazero.Compil
 			exportJsMalloc = moejs.Arg(args, 0).String()
 			exportJsFree = moejs.Arg(args, 1).String()
 			exportUpdate = moejs.Arg(args, 2).String()
-			for i := 1; i <= 8; i++ {
-				exportLiveDec[i] = moejs.Arg(args, 2+i).String()
+			for i := 0; i <= 8; i++ {
+				exportLiveDec[i] = moejs.Arg(args, 3+i).String()
 			}
-			tmpPtr := uint32(int32(jsNum(moejs.Arg(args, 11))))
+			tmpPtr := uint32(int32(jsNum(moejs.Arg(args, 12))))
 			hostImports = s.classifyRuntimeImports(tmpPtr)
 			return moejs.Undefined(), nil
 		})
@@ -907,7 +907,7 @@ globalThis.__state = 'pending';
   const expUpdate = __getLastExport();
 
   const liveDec = [];
-  for (let i = 1; i <= 8; i++) {
+  for (let i = 0; i <= 8; i++) {
     for (let j = 0; j < 64; j++) m.HEAP8[p + j] = 0;
     __resetLastExport();
     m['_CNTV_jsdecLive' + i](tp, p, 16, 0);
@@ -922,7 +922,7 @@ globalThis.__state = 'pending';
   __recordExportsAndProbe(
     expMalloc, expFree, expUpdate,
     liveDec[0], liveDec[1], liveDec[2], liveDec[3],
-    liveDec[4], liveDec[5], liveDec[6], liveDec[7],
+    liveDec[4], liveDec[5], liveDec[6], liveDec[7], liveDec[8],
     probePtr
   );
   m._jsfree(probePtr);
@@ -958,9 +958,9 @@ globalThis.__poll = setInterval(() => {
 	if len(s.wasmBytes) == 0 || len(s.memSnap) == 0 {
 		return nil, errors.New("discovery produced empty wasm or memory snapshot")
 	}
-	if exportJsMalloc == "" || exportJsFree == "" || exportUpdate == "" || exportLiveDec[8] == "" {
-		return nil, fmt.Errorf("discovery missed required exports (malloc=%q free=%q update=%q dec8=%q)",
-			exportJsMalloc, exportJsFree, exportUpdate, exportLiveDec[8])
+	if exportJsMalloc == "" || exportJsFree == "" || exportUpdate == "" || exportLiveDec[0] == "" || exportLiveDec[8] == "" {
+		return nil, fmt.Errorf("discovery missed required exports (malloc=%q free=%q update=%q dec0=%q dec8=%q)",
+			exportJsMalloc, exportJsFree, exportUpdate, exportLiveDec[0], exportLiveDec[8])
 	}
 
 	return &h5eDiscoveryCache{
@@ -991,10 +991,11 @@ type wazeroH5EInstance struct {
 	fnJsMalloc api.Function
 	fnJsFree   api.Function
 	fnUpdate   api.Function
-	fnLiveDec  [9]api.Function // 1..8
+	fnLiveDec  [9]api.Function // 0..8
 	tagPtr     uint32
 	tempRet0   uint32
 	startTime  time.Time
+	memSnap    []byte
 	scratch    []byte
 }
 
@@ -1083,18 +1084,20 @@ func newWazeroH5EInstanceFromCache(art *h5eDiscoveryCache, compCache wazero.Comp
 	h.fnJsMalloc = mod.ExportedFunction(art.ExportJsMalloc)
 	h.fnJsFree = mod.ExportedFunction(art.ExportJsFree)
 	h.fnUpdate = mod.ExportedFunction(art.ExportUpdate)
-	for i := 1; i <= 8; i++ {
+	for i := 0; i <= 8; i++ {
 		if art.ExportLiveDec[i] != "" {
 			h.fnLiveDec[i] = mod.ExportedFunction(art.ExportLiveDec[i])
 		}
 	}
-	if h.fnJsMalloc == nil || h.fnJsFree == nil || h.fnUpdate == nil || h.fnLiveDec[8] == nil {
+	if h.fnJsMalloc == nil || h.fnJsFree == nil || h.fnUpdate == nil || h.fnLiveDec[0] == nil || h.fnLiveDec[8] == nil {
 		return nil, errors.New("required CNTV WASM exports missing")
 	}
 
-	// Restore the post-CNTV_InitPlayer linear memory snapshot directly.
-	if !mod.Memory().Write(0, art.MemSnapshot) {
-		return nil, fmt.Errorf("restore wasm memory snapshot (%d bytes) failed", len(art.MemSnapshot))
+	// Retain a clean post-CNTV_InitPlayer linear memory snapshot and restore it
+	// before each segment to prevent multi-segment CNTVModule state drift.
+	h.memSnap = append([]byte(nil), art.MemSnapshot...)
+	if !mod.Memory().Write(0, h.memSnap) {
+		return nil, fmt.Errorf("restore wasm memory snapshot (%d bytes) failed", len(h.memSnap))
 	}
 
 	cleanup = false
@@ -1118,12 +1121,19 @@ func (h *wazeroH5EInstance) close() error {
 func (h *wazeroH5EInstance) decryptNALs(nals [][]byte) ([][]byte, error) {
 	ctx := context.Background()
 	mem := h.mod.Memory()
+	// Restore clean post-CNTV_InitPlayer state at the start of every segment to
+	// avoid CNTVModule's internal state drift across consecutive HLS segments.
+	if len(h.memSnap) > 0 {
+		mem.Write(0, h.memSnap)
+	}
 	out := make([][]byte, 0, len(nals))
 	hostLen := uint32(len(h5eHostString))
 
 	for _, nal := range nals {
 		length := uint32(len(nal))
-		need := int(length) + len(h5eHostString) + 64
+		// CNTV_jsdecLive8 traps with out-of-bounds memory access on certain slices
+		// when given only 64 bytes of trailing padding; 64 KB avoids the trap.
+		need := int(length) + len(h5eHostString) + 65536
 		dp, err := h.fnJsMalloc.Call(ctx, uint64(need))
 		if err != nil || dp[0] == 0 {
 			return nil, fmt.Errorf("jsmalloc(%d) failed: %v", need, err)
