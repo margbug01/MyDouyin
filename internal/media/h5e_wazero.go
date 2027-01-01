@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -28,6 +30,17 @@ import (
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/experimental"
 )
+
+func newH5EWazeroRuntimeConfig() (wazero.RuntimeConfig, string) {
+	// Upstream wazero v1.12.0 omits "android" from platform.CompilerSupports even
+	// though Android/arm64 satisfies Go's linux mmap build tag and runs wazevo JIT
+	// natively. Calling NewRuntimeConfigCompiler bypasses that auto-selection check
+	// without vendoring or forking wazero.
+	if goruntime.GOOS == "android" && goruntime.GOARCH == "arm64" {
+		return wazero.NewRuntimeConfigCompiler(), "compiler"
+	}
+	return wazero.NewRuntimeConfig(), "auto"
+}
 
 const (
 	defaultCCTVH5EScriptURL = "https://js.player.cntv.cn/creator/live.worker.js"
@@ -200,8 +213,10 @@ func (w *WazeroH5E) initLocked() error {
 		w.saveDiscoveryCache(art)
 	}
 	w.lastCacheHit = hit
+	rcfg, engine := newH5EWazeroRuntimeConfig()
+	log.Printf("cctv h5e wazero: engine=%s (%s/%s) discoveryCacheHit=%v wasmBytes=%d", engine, goruntime.GOOS, goruntime.GOARCH, hit, len(art.WasmBytes))
 
-	inst, err := newWazeroH5EInstanceFromCache(art, compCache)
+	inst, err := newWazeroH5EInstanceFromCache(art, rcfg, compCache)
 	if err != nil {
 		if compCache != nil {
 			_ = compCache.Close(context.Background())
@@ -778,7 +793,7 @@ func (s *h5eDiscoverySandbox) classifyRuntimeImports(tmpPtr uint32) map[string]h
 
 func discoverH5EWithMoeJS(jsBytes []byte, shaHex string, compCache wazero.CompilationCache) (*h5eDiscoveryCache, error) {
 	ctx := context.Background()
-	rcfg := wazero.NewRuntimeConfig()
+	rcfg, _ := newH5EWazeroRuntimeConfig()
 	if compCache != nil {
 		rcfg = rcfg.WithCompilationCache(compCache)
 	}
@@ -999,9 +1014,8 @@ type wazeroH5EInstance struct {
 	scratch    []byte
 }
 
-func newWazeroH5EInstanceFromCache(art *h5eDiscoveryCache, compCache wazero.CompilationCache) (*wazeroH5EInstance, error) {
+func newWazeroH5EInstanceFromCache(art *h5eDiscoveryCache, rcfg wazero.RuntimeConfig, compCache wazero.CompilationCache) (*wazeroH5EInstance, error) {
 	ctx := context.Background()
-	rcfg := wazero.NewRuntimeConfig()
 	if compCache != nil {
 		rcfg = rcfg.WithCompilationCache(compCache)
 	}
