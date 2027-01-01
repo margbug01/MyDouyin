@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/url"
 	"sync"
+	"sync/atomic"
 
 	"douyin/internal/companion"
 	"douyin/internal/dy"
@@ -34,6 +35,8 @@ type env struct {
 	hub      *hub.Log
 	events   *events
 	bridge   *bridge
+	h5e              *media.WazeroH5E
+	webviewH5EFailed atomic.Bool
 	// offload is the paired desktop companion; nil until paired.
 	offload offloader
 	// built is told of each adapter as it is built.

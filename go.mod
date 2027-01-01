@@ -29,6 +29,7 @@ require (
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/hajimehoshi/go-mp3 v0.3.4 // indirect
 	github.com/klauspost/compress v1.18.6 // indirect
+	github.com/tetratelabs/wazero v1.12.0 // indirect
 	github.com/tphakala/go-aac v0.7.1 // indirect
 	github.com/tphakala/simd v1.11.0 // indirect
 	github.com/ulikunitz/xz v0.5.15 // indirect

@@ -86,3 +86,54 @@ func TestCCTVLiveIsDecryptedInTheAppsWebView(t *testing.T) {
 		t.Fatalf("the player got the encrypted picture: %q", got)
 	}
 }
+
+func TestCCTVLiveH5EAvailableWithoutWebViewBridge(t *testing.T) {
+	t.Cleanup(func() { media.SetH5EDecryptNals(nil) })
+	_ = startCore(t, Config{})
+	if !media.H5EAvailable() {
+		t.Fatal("expected pure-Go wazero H5E decryptor to be available immediately on Start")
+	}
+}
+
+func TestCCTVLiveWebViewStickyFallbackToWazero(t *testing.T) {
+	t.Cleanup(func() { media.SetH5EDecryptNals(nil) })
+	c := startCore(t, Config{})
+	conn := dialWS(t, c, "/api/v1/native/bridge")
+	var bridgeCalls int
+	go func() {
+		for {
+			var req bridgeRequest
+			if wsjson.Read(context.Background(), conn, &req) != nil {
+				return
+			}
+			bridgeCalls++
+			// Simulate Android 7 stock WebView (< Chrome 66) failing fast.
+			_ = wsjson.Write(context.Background(), conn, map[string]any{
+				"id":    req.ID,
+				"error": "WebView version Chrome 52 is too old",
+			})
+		}
+	}()
+	for deadline := time.Now().Add(3 * time.Second); !c.env.bridge.Connected(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("bridge did not connect")
+		}
+	}
+	// Replace wazero with a fast dummy decryptor isn't needed if we just verify sticky latch:
+	// First call tries WebView -> fails -> latches webviewH5EFailed -> falls through to c.env.h5e.
+	// Point c.env.h5e at an invalid URL so it fails fast without network; the key assertion is
+	// that WebView is called ONCE and never called on the second attempt.
+	c.env.h5e = media.NewWazeroH5E(t.TempDir())
+	_, _ = c.decryptH5E([][]byte{{0x65, 0x01, 0x02}})
+	if !c.env.webviewH5EFailed.Load() {
+		t.Fatal("expected webviewH5EFailed to latch true after WebView error")
+	}
+	if bridgeCalls != 1 {
+		t.Fatalf("expected 1 WebView attempt before latching, got %d", bridgeCalls)
+	}
+	// Second call must skip WebView completely.
+	_, _ = c.decryptH5E([][]byte{{0x65, 0x01, 0x02}})
+	if bridgeCalls != 1 {
+		t.Fatalf("expected sticky fallback to skip WebView on second call, got %d calls", bridgeCalls)
+	}
+}
