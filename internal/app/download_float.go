@@ -7,11 +7,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The floating download dock: while any job of 下载列表 runs, a pill at the
-// window's bottom right shows the download icon and how many jobs are under
-// way (迅雷's floating window). Pressed, it opens and folds a panel listing
-// the jobs — the running ones with a progress bar, how far they are and the
-// time left — each cancellable there, and a way to the full 下载列表.
+// The download dock: the top bar's 下载列表 button carries how many jobs are
+// under way, and, pressed, shows the jobs below it as a popover — the
+// running ones with a progress bar, how far they are and the time left, each
+// cancellable there, and a way to the full 下载列表. 全屏 and 网页全屏 show
+// neither.
 
 // dlReading is one progress report of a download on its way: done of total,
 // in bytes, or in HLS segments when unit is dlUnitSegments.
@@ -23,8 +23,9 @@ type dlReading struct {
 // dlUnitSegments is the unit of a reading that counts HLS segments fetched.
 const dlUnitSegments = "seg"
 
-// dlUnitSeconds is the unit of a reading that counts the seconds of video got
-// (Bilibili's DASH download reports how much of the duration is done).
+// dlUnitSeconds is the unit of a reading that counts the milliseconds of
+// video got (Bilibili's DASH download reports how much of the duration is
+// done).
 const dlUnitSeconds = "s"
 
 // showDownload tells how a save goes: the line the job's status shows, and,
@@ -32,7 +33,7 @@ const dlUnitSeconds = "s"
 // none to report).
 type showDownload func(status string, reading *dlReading)
 
-// dlProgress is a job's latest reading as the floating panel shows it: how
+// dlProgress is a job's latest reading as the download dock shows it: how
 // far it is (bytes, or HLS segments when Unit is dlUnitSegments), how fast
 // and the time left.
 type dlProgress struct {
@@ -54,28 +55,35 @@ func (p dlProgress) percent() int {
 }
 
 // dlMeter turns the readings one download reports into the speed and time
-// left the floating panel shows. Fed on the UI thread only, as the job's
+// left the download dock shows. Fed on the UI thread only, as the job's
 // status is updated.
 type dlMeter struct {
-	first time.Time
-	unit  string
-	total int64
-	speed float64
-	eta   time.Duration
+	first     time.Time
+	firstDone int64
+	lastDone  int64
+	unit      string
+	total     int64
+	speed     float64
+	eta       time.Duration
 }
 
 // read takes r at now and answers the job's progress with it: the speed is
-// what was got over the time since the first reading, and the time left is
-// that speed over what is still missing.
+// how much was got since the first reading, over the time since it (what the
+// first reading already held came before its clock started), and the time
+// left is that speed over what is still missing. A different unit or total,
+// or progress going back (a backup line starting over), resets the meter.
 func (m *dlMeter) read(r dlReading, now time.Time) dlProgress {
-	if m.first.IsZero() || r.unit != m.unit || r.total > 0 && r.total != m.total {
-		*m = dlMeter{first: now, unit: r.unit, total: r.total}
+	if m.first.IsZero() || r.unit != m.unit || r.total > 0 && r.total != m.total || r.done < m.lastDone {
+		*m = dlMeter{first: now, firstDone: r.done, lastDone: r.done, unit: r.unit, total: r.total}
 	}
+	m.lastDone = r.done
 	m.eta = 0
-	if el := now.Sub(m.first); el > 0 && r.done > 0 {
-		m.speed = float64(r.done) / el.Seconds()
-		if r.total > r.done {
-			m.eta = time.Duration(float64(r.total-r.done) / m.speed * float64(time.Second))
+	if el := now.Sub(m.first); el > 0 {
+		if got := r.done - m.firstDone; got > 0 {
+			m.speed = float64(got) / el.Seconds()
+			if r.total > r.done {
+				m.eta = time.Duration(float64(r.total-r.done) / m.speed * float64(time.Second))
+			}
 		}
 	}
 	return dlProgress{Done: r.done, Total: r.total, Unit: r.unit, Speed: m.speed, ETA: m.eta}
@@ -103,109 +111,57 @@ func activeDownloadCount(jobs []*dyDownloadJob) int {
 	return n
 }
 
-// dlFloatDoneHold is how long the panel stays once its last job ended, its
-// 已完成 row seen, before it folds back to the pill.
-const dlFloatDoneHold = 2500 * time.Millisecond
-
-// downloadFloat is the floating download dock, over whatever the window shows
-// and under its dialogs: the panel while a.dl.floatOpen, and the pill while
-// anything downloads or that panel is open.
-func (a *app) downloadFloat(c *ui.Context) {
-	jobs := a.dls().jobs
-	active := activeDownloadCount(jobs)
-	if active > 0 || !a.dl.floatOpen {
-		a.dl.floatIdle = time.Time{}
-	} else { // the panel is open with nothing left: fold a little after the last job ended
-		if a.dl.floatIdle.IsZero() {
-			a.dl.floatIdle = c.Now()
-			c.After(dlFloatDoneHold)
-		}
-		if c.Now().Sub(a.dl.floatIdle) >= dlFloatDoneHold {
-			a.dl.floatOpen, a.dl.floatIdle = false, time.Time{}
-		}
-	}
-	if !a.dl.floatOpen && active == 0 {
+// toggleDownloads opens or folds the download panel below the top bar's
+// 下载列表 button. YouTube keeps its own 下载列表 dialog.
+func (a *app) toggleDownloads() {
+	if a.mode == modeYouTube && a.yt != nil {
+		a.openDownloadsList()
 		return
 	}
-	winW, _ := c.Size()
-	w := float32(min(360, max(260, int(winW)-32)))
-	ui.Overlay(c, func() {
-		ui.Column(c.Key("dl-float")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Justify(ui.End).AlignItems(ui.End).Padding(16).Gap(8).PassThrough().Children(func() {
-			if a.dl.floatOpen {
-				a.downloadFloatPanel(c, w)
-			}
-			a.downloadFloatPill(c, active)
-		})
-	})
+	a.dl.floatOpen = !a.dl.floatOpen
 }
 
-// dlFloatPillLabel is the pill's name: how many jobs are under way, or the
-// dock itself with none.
-func dlFloatPillLabel(active int) string {
-	if active > 0 {
-		return fmt.Sprintf("%d 个下载中", active)
+// downloadDock shows the download jobs below anchor, the top bar's 下载列表
+// button, while a.dl.floatOpen: the latest first, each running one with its
+// bar, its share and the time left, and a close button to cancel it. It folds
+// itself when a press lands outside it, Escape, 收起 or 打开下载列表, and
+// both it and its anchor's count are away in 全屏 and 网页全屏.
+func (a *app) downloadDock(c *ui.Context, anchor ui.Element) {
+	if a.theater || a.fullScreen() {
+		a.dl.floatOpen = false
+		return
 	}
-	return "下载任务"
-}
-
-// downloadFloatPill is the folded dock: the download icon, and how many jobs
-// are under way. Pressed it opens, or folds, the panel.
-func (a *app) downloadFloatPill(c *ui.Context, active int) {
-	b := ui.ButtonBase(c.Key("dl-float-pill")).Height(44).PaddingX(14).Gap(8).Row().
-		AlignItems(ui.Center).Radius(22).FocusRing(false).Label(tl(dlFloatPillLabel(active))).
-		Tooltip(tl("下载任务")).
-		Background(pal.popover).Border(1, pal.popoverBd).
-		Shadow(0, 8, 24, -4, ui.RGBA(0, 0, 0, 0.35))
-	if b.Hovered() {
-		b.Background(pal.popoverHover)
-	}
-	b.Children(func() {
-		ui.Icon(c, iconDownload).Size(18, 18).TextColor(pal.accent)
-		if active > 0 {
-			ui.Row(c.Key("dl-float-count")).Height(20).MinWidth(20).PaddingX(6).Radius(10).Center().
-				Background(pal.accent).Children(func() {
-				ui.Text(c, tl(fmt.Sprint(active))).FontSize(11.5).FontWeight(boldWeight(700)).TextColor(white).SingleLine()
+	w, _ := c.Size()
+	ui.PopoverBase(c.Key("dl-float"), anchor, &a.dl.floatOpen, func(panel ui.Element) {
+		panel.AttachTo(anchor, ui.AnchorBottomRight, ui.AnchorTopRight).MarginTop(8).
+			Width(min(360, max(260, w-48))).Padding(12).Gap(8).Radius(12).
+			Background(pal.popover).Border(1, pal.popoverBd).
+			Shadow(0, 12, 28, -6, pal.cardShadow).
+			Label(tl("下载任务")).Children(func() {
+			ui.Row(c.Key("dl-float-head")).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, tl("下载任务")).FontSize(13.5).FontWeight(boldWeight(700)).TextColor(pal.strong).SingleLine().Grow(1).MinWidth(0)
+				if ui.Button(c.Key("dl-float-all"), tl("打开下载列表")).Clicked() {
+					a.dl.floatOpen, a.dl.open = false, true
+				}
+				if iconButton(c.Key("dl-float-fold"), iconChevronUp, 14, pal.muted, "收起").Clicked() {
+					a.dl.floatOpen = false
+				}
 			})
-		}
-	})
-	if b.Clicked() {
-		a.dl.floatOpen = !a.dl.floatOpen
-	}
-}
-
-// downloadFloatPanel lists the jobs, the latest first: what each is, its
-// bar and how far it is while it saves, how long it has left, and a close
-// button to cancel it. 下载列表 opens the full dialog, where a job can also be
-// retried or shown in its folder.
-func (a *app) downloadFloatPanel(c *ui.Context, w float32) {
-	d := a.dls()
-	ui.Column(c.Key("dl-float-panel")).Width(w).Padding(14).Gap(8).Radius(14).
-		Background(pal.popover).Border(1, pal.popoverBd).
-		Shadow(0, 10, 28, -4, ui.RGBA(0, 0, 0, 0.35)).
-		Label(tl("下载任务")).Children(func() {
-		ui.Row(c.Key("dl-float-head")).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, tl("下载任务")).FontSize(13.5).FontWeight(boldWeight(700)).TextColor(pal.strong).SingleLine().Grow(1).MinWidth(0)
-			if ui.Button(c.Key("dl-float-all"), tl("打开下载列表")).Clicked() {
-				a.dl.floatOpen, a.dl.open = false, true
+			jobs := a.dls().jobs
+			if len(jobs) == 0 {
+				ui.Text(c, tl("还没有下载任务")).TextColor(pal.muted).FontSize(12.5)
+				return
 			}
-			if iconButton(c.Key("dl-float-fold"), iconChevronDown, 14, pal.muted, "收起").Clicked() {
-				a.dl.floatOpen = false
-			}
-		})
-		if len(d.jobs) == 0 {
-			ui.Text(c, tl("还没有下载任务")).TextColor(pal.muted).FontSize(12.5)
-			return
-		}
-		ui.Scroll(c.Key("dl-float-jobs")).MaxHeight(300).Gap(10).Children(func() {
-			for i := len(d.jobs) - 1; i >= 0; i-- {
-				a.downloadFloatJob(c, d.jobs[i])
-			}
+			ui.Scroll(c.Key("dl-float-jobs")).MaxHeight(300).Gap(10).Children(func() {
+				for i := len(jobs) - 1; i >= 0; i-- {
+					a.downloadFloatJob(c, jobs[i])
+				}
+			})
 		})
 	})
 }
 
-// downloadFloatJob is one job of the floating panel.
+// downloadFloatJob is one job of the download dock's panel.
 func (a *app) downloadFloatJob(c *ui.Context, j *dyDownloadJob) {
 	key := "dl-float-job:" + j.Platform + ":" + j.ID
 	ui.Column(c.Key(key)).Gap(4).Children(func() {

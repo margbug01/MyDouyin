@@ -66,9 +66,8 @@ type dyDownloadJob struct {
 type dyDownloads struct {
 	jobs      []*dyDownloadJob
 	open      bool
-	floatOpen bool      // the floating download panel is unfolded (download_float.go)
-	floatIdle time.Time // when the panel's last job ended, for its fold (download_float.go)
-	file      string    // "" without a settings file, as in tests
+	floatOpen bool   // the download panel under the top bar's 下载列表 button is open (download_float.go)
+	file      string // "" without a settings file, as in tests
 
 	batch    *dyBatch
 	stepping bool          // a batch's next step waits out its gap
@@ -370,9 +369,6 @@ func (a *app) dyClient(platform string) (dyClient, error) {
 // runDownload starts j: the post read again if its page's copy is gone,
 // then its video or pictures saved.
 func (a *app) runDownload(j *dyDownloadJob) {
-	if !j.batch { // a single download unfolds the floating download panel, as 迅雷's floating window
-		a.dl.floatOpen = true
-	}
 	if j.Platform == platformHongguo {
 		a.hgRunDownload(j)
 		return

@@ -13,9 +13,11 @@ import (
 	"time"
 )
 
-// dlMeter turns the readings of a saving download into the speed and time
-// left the floating panel shows: from the first reading, and over again when
-// the unit or the total changes.
+// dlMeter turns the readings of a saving download into its share, speed and
+// the time left: the speed is what was got since the first reading over the
+// time since it, so what the first reading already held does not read as
+// faster than the download is; a changed unit or total, or progress going
+// back (a backup line starting over), starts the meter again.
 func TestDLMeterSpeedAndETA(t *testing.T) {
 	var m dlMeter
 	t0 := time.Now()
@@ -23,9 +25,9 @@ func TestDLMeterSpeedAndETA(t *testing.T) {
 	if p1.Speed != 0 || p1.ETA != 0 || p1.percent() != 10 || !p1.known() {
 		t.Fatalf("first reading: %+v", p1)
 	}
-	// 200 segments in 5 s: 40 a second, the 800 left 20 s.
+	// 100 more segments in 5 s: 20 a second, the 800 left 40 s.
 	p2 := m.read(dlReading{done: 200, total: 1000, unit: dlUnitSegments}, t0.Add(5*time.Second))
-	if p2.percent() != 20 || p2.Speed != 40 || p2.ETA != 20*time.Second {
+	if p2.percent() != 20 || p2.Speed != 20 || p2.ETA != 40*time.Second {
 		t.Fatalf("second reading: %+v", p2)
 	}
 	// Bytes instead of segments start the meter over.
@@ -33,19 +35,30 @@ func TestDLMeterSpeedAndETA(t *testing.T) {
 	if p3.Speed != 0 || p3.ETA != 0 || p3.known() || p3.percent() != 0 {
 		t.Fatalf("unit changed, meter not reset: %+v", p3)
 	}
-	// A total that turns up later starts it over too: 100 of 400 in 4 s -> 30 s left.
+	// A total that turns up later starts it over too.
 	p4 := m.read(dlReading{done: 100, total: 400}, t0.Add(11*time.Second))
-	if p4.Speed != 0 || p4.ETA != 0 {
+	if p4.Speed != 0 || p4.ETA != 0 || p4.percent() != 25 {
 		t.Fatalf("new total resets the meter: %+v", p4)
 	}
+	// 60 bytes in 4 s: 15 a second, the 240 left 16 s.
 	p5 := m.read(dlReading{done: 160, total: 400}, t0.Add(15*time.Second))
-	if p5.percent() != 40 || p5.Speed != 40 || p5.ETA != 6*time.Second {
+	if p5.percent() != 40 || p5.Speed != 15 || p5.ETA != 16*time.Second {
 		t.Fatalf("after the total was known: %+v", p5)
+	}
+	// A backup line starts over: progress going back resets the meter.
+	p6 := m.read(dlReading{done: 10, total: 400}, t0.Add(17*time.Second))
+	if p6.Speed != 0 || p6.ETA != 0 || p6.percent() != 2 {
+		t.Fatalf("progress went back, meter not reset: %+v", p6)
+	}
+	// 10 more bytes in 2 s: 5 a second, the 380 left 76 s.
+	p7 := m.read(dlReading{done: 20, total: 400}, t0.Add(19*time.Second))
+	if p7.percent() != 5 || p7.Speed != 5 || p7.ETA != 76*time.Second {
+		t.Fatalf("after the reset: %+v", p7)
 	}
 }
 
 // saveHLS reports every segment it has joined as a reading of segments done,
-// so a job's floating panel can show its share and time left.
+// so a job's download panel can show its share and time left.
 func TestSaveHLSReportsSegmentProgress(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -91,10 +104,11 @@ func TestSaveHLSReportsSegmentProgress(t *testing.T) {
 	}
 }
 
-// While jobs save, the floating dock shows the download icon with how many
-// are under way; pressed it opens the panel listing them, each with how far
-// it is and the time left, and a press there cancels it or folds the panel.
-func TestDownloadFloatDockListsRunningJobs(t *testing.T) {
+// With jobs under way the top bar's 下载列表 button carries their count, and
+// pressed it opens the panel below it listing them, each with how far it is
+// and the time left; a press there cancels it, 收起 folds the panel and
+// 打开下载列表 opens the full dialog.
+func TestDownloadDockPanelListsJobs(t *testing.T) {
 	a := withRoots(&app{pages: []*page{stub("推荐", 3)}})
 	ctx1, cancel1 := context.WithCancel(context.Background())
 	ctx2, cancel2 := context.WithCancel(context.Background())
@@ -109,20 +123,21 @@ func TestDownloadFloatDockListsRunningJobs(t *testing.T) {
 		&dyDownloadJob{Platform: platformPlugin, ID: "jable/three", Series: "jable", Title: "第三集",
 			Dst: filepath.Join(t.TempDir(), "three.mp4"), Completed: true},
 	)
+	if got := activeDownloadCount(a.dls().jobs); got != 2 {
+		t.Fatalf("active count %d, want 2", got)
+	}
 	tt := newTester(a)
 	tt.Frame()
-	if !tt.HasText("2 个下载中") {
-		t.Fatalf("pill does not count the 2 running jobs: %q", tt.Texts())
+	if a.dl.floatOpen {
+		t.Fatal("download panel open before 下载列表 was pressed")
 	}
 	if tt.HasText("第一集") || tt.HasText("下载任务") {
-		t.Fatalf("panel shows while folded: %q", tt.Texts())
+		t.Fatalf("panel shows folded: %q", tt.Texts())
 	}
-	if err := tt.Click("2 个下载中"); err != nil {
-		t.Fatalf("click pill: %v; texts %q", err, tt.Texts())
-	}
+	a.toggleDownloads()
 	tt.Frame()
 	if !a.dl.floatOpen {
-		t.Fatal("pill did not open the panel")
+		t.Fatal("下载列表 did not open the download panel")
 	}
 	for _, want := range []string{"下载任务", "打开下载列表", "第一集", "第二集", "第三集", "6% · 剩余 02:00", "正在解析播放地址…", "已完成"} {
 		if !tt.HasText(want) {
@@ -142,7 +157,7 @@ func TestDownloadFloatDockListsRunningJobs(t *testing.T) {
 	if ctx1.Err() != nil {
 		t.Fatal("取消下载 cancelled another job too")
 	}
-	// 收起 folds the panel back to the pill.
+	// 收起 folds the panel back to the top bar's count.
 	if err := tt.Click("收起"); err != nil {
 		t.Fatalf("click 收起: %v; texts %q", err, tt.Texts())
 	}
@@ -150,48 +165,51 @@ func TestDownloadFloatDockListsRunningJobs(t *testing.T) {
 	if a.dl.floatOpen || tt.HasText("第一集") {
 		t.Fatalf("panel did not fold: open=%v texts=%q", a.dl.floatOpen, tt.Texts())
 	}
-	// 下载列表 opens the full dialog instead.
-	if err := tt.Click("2 个下载中"); err != nil {
-		t.Fatalf("click pill again: %v", err)
-	}
+	// 打开下载列表 opens the full dialog instead.
+	a.toggleDownloads()
 	tt.Frame()
 	if err := tt.Click("打开下载列表"); err != nil {
 		t.Fatalf("click 打开下载列表: %v; texts %q", err, tt.Texts())
 	}
 	tt.Frame()
 	if !a.dl.open || a.dl.floatOpen {
-		t.Fatalf("打开下载列表: dialog %v, float panel %v", a.dl.open, a.dl.floatOpen)
+		t.Fatalf("打开下载列表: dialog %v, panel %v", a.dl.open, a.dl.floatOpen)
 	}
 }
 
-// Once the last job ends the open panel shows 已完成 for a moment, then folds
-// and goes, as 迅雷's floating window does.
-func TestDownloadFloatFoldsAfterLastJobEnds(t *testing.T) {
+// The download panel and the top bar's count are away in 网页全屏 and 全屏:
+// the controls over the picture stay clear.
+func TestDownloadDockHiddenInFullScreen(t *testing.T) {
 	a := withRoots(&app{pages: []*page{stub("推荐", 3)}})
 	_, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a.dl.jobs = append(a.dl.jobs, &dyDownloadJob{Platform: platformPlugin, ID: "jable/one", Series: "jable", Title: "第一集",
-		Dst: filepath.Join(t.TempDir(), "one.mp4"), cancel: cancel, status: "下载中 50%（1/2 段）",
-		prog: dlProgress{Done: 1, Total: 2, Unit: dlUnitSegments}})
+		Dst: filepath.Join(t.TempDir(), "one.mp4"), cancel: cancel, status: "下载中 50%（1/2 段）"})
 	a.dl.floatOpen = true
 	tt := newTester(a)
 	tt.Frame()
 	if !tt.HasText("第一集") {
 		t.Fatalf("panel not open: %q", tt.Texts())
 	}
-	a.dl.jobs[0].cancel, a.dl.jobs[0].Completed = nil, true
+	a.theater = true // 网页全屏
 	tt.Frame()
-	if !a.dl.floatOpen || !tt.HasText("已完成") {
-		t.Fatalf("folded before the end was seen: open=%v texts=%q", a.dl.floatOpen, tt.Texts())
+	if a.dl.floatOpen || tt.HasText("第一集") {
+		t.Fatalf("panel stayed in 网页全屏: open=%v texts=%q", a.dl.floatOpen, tt.Texts())
 	}
-	tt.Advance(3 * time.Second)
+	a.theater = false
+	a.dl.floatOpen = true
 	tt.Frame()
-	if a.dl.floatOpen || tt.HasText("已完成") {
-		t.Fatalf("panel stayed after its last job ended: open=%v texts=%q", a.dl.floatOpen, tt.Texts())
+	if !tt.HasText("第一集") {
+		t.Fatalf("panel not reopened: %q", tt.Texts())
+	}
+	a.winFS = true // 全屏
+	tt.Frame()
+	if a.dl.floatOpen || tt.HasText("第一集") {
+		t.Fatalf("panel stayed in 全屏: open=%v texts=%q", a.dl.floatOpen, tt.Texts())
 	}
 }
 
-// The dock speaks English as the rest of the window does.
+// The download panel speaks English as the rest of the window does.
 func TestDownloadFloatEnglish(t *testing.T) {
 	preset := uiLang()
 	setUILang(langEnglish)
@@ -204,16 +222,13 @@ func TestDownloadFloatEnglish(t *testing.T) {
 			t.Fatalf("%q: got %q, want %q", zh, got, want)
 		}
 	}
-	if got := tl(fmt.Sprintf("%d 个下载中", 2)); got != "2 downloading" {
-		t.Fatalf("%d 个下载中: got %q", 2, got)
-	}
 	if got := tl(fmt.Sprintf("%d%% · 剩余 %s", 6, "02:00")); got != "6% · 02:00 left" {
 		t.Fatalf("share and time left: got %q", got)
 	}
 }
 
 // Two plugin videos download at the same time — every job saves on its own
-// goroutine — and the floating dock counts and lists both while they run.
+// goroutine — and the panel lists both while they run.
 func TestPluginDownloadsRunTogetherInFloatDock(t *testing.T) {
 	useDownloads(t, t.TempDir())
 	started := make(chan string, 4)
@@ -250,9 +265,16 @@ func TestPluginDownloadsRunTogetherInFloatDock(t *testing.T) {
 	if j1.cancel == nil || j2.cancel == nil {
 		t.Fatalf("jobs not both under way: %v, %v", j1.cancel, j2.cancel)
 	}
+	if a.dl.floatOpen {
+		t.Fatal("starting downloads unfolded the panel")
+	}
+	if got := activeDownloadCount(a.dls().jobs); got != 2 {
+		t.Fatalf("active count %d, want 2", got)
+	}
+	a.toggleDownloads()
 	tt.Frame()
-	if !a.dl.floatOpen || !tt.HasText("2 个下载中") {
-		t.Fatalf("dock does not count both: open=%v texts=%q", a.dl.floatOpen, tt.Texts())
+	if !a.dl.floatOpen || !tt.HasText(j1.Title) || !tt.HasText(j2.Title) {
+		t.Fatalf("panel does not list both: open=%v texts=%q", a.dl.floatOpen, tt.Texts())
 	}
 	close(release)
 	env.wait(t, "both downloads", func() bool { return j1.Completed && j2.Completed })
@@ -263,15 +285,19 @@ func TestPluginDownloadsRunTogetherInFloatDock(t *testing.T) {
 	}
 }
 
-// Starting a single download unfolds the floating panel, so a press of the
-// player's 下载 shows the job rather than only a toast. A batch's does not.
-func TestDownloadStartUnfoldsFloatPanel(t *testing.T) {
+// Starting a single download does not unfold the panel: the top bar's icon
+// and count show it, and the panel waits until 下载列表 is pressed.
+func TestDownloadStartLeavesDockFolded(t *testing.T) {
 	a := withRoots(&app{pages: []*page{stub("推荐", 3)}})
 	a.posted = make(chan func(), 8)
 	j := &dyDownloadJob{Platform: platformPlugin, ID: "xhs/tok", Title: "笔记", Dst: filepath.Join(t.TempDir(), "笔记.mp4")}
+	a.dl.jobs = append(a.dl.jobs, j)
 	a.runDownload(j)
-	if !a.dl.floatOpen {
-		t.Fatal("a single download did not unfold the floating panel")
+	if a.dl.floatOpen {
+		t.Fatal("starting a download unfolded the panel")
+	}
+	if got := activeDownloadCount(a.dls().jobs); got != 1 {
+		t.Fatalf("active count %d, want 1", got)
 	}
 	select {
 	case fn := <-a.posted:
@@ -279,16 +305,34 @@ func TestDownloadStartUnfoldsFloatPanel(t *testing.T) {
 	case <-time.After(giveUp):
 		t.Fatal("download goroutine never posted")
 	}
-	a.dl.floatOpen = false
-	b := &dyDownloadJob{Platform: platformPlugin, ID: "xhs/all", Title: "合集", Dst: filepath.Join(t.TempDir(), "合集.mp4"), batch: true}
-	a.runDownload(b)
-	if a.dl.floatOpen {
-		t.Fatal("a batch download unfolded the floating panel")
+}
+
+// With a download running, the plugin player's 全屏 button still takes its
+// press: the dock hangs from the top bar and never covers the controls.
+func TestFullscreenButtonClickableWithActiveDownload(t *testing.T) {
+	env, _ := pluginDownloadEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	a, tt := env.a, env.tt
+	_, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	j := &dyDownloadJob{Platform: platformPlugin, ID: "dongpian/active", Series: "dongpian", Title: "正在下载",
+		Dst: filepath.Join(t.TempDir(), "active.mp4"), cancel: cancel, status: "下载中 50%（1/2 段）",
+		prog: dlProgress{Done: 1, Total: 2, Unit: dlUnitSegments, ETA: time.Minute}}
+	a.dl.jobs = append(a.dl.jobs, j)
+	defer func() { j.cancel = nil }()
+	tt.Frame()
+	bar, ok := tt.Find("进度")
+	if !ok {
+		t.Fatalf("no progress bar: %q", tt.Texts())
 	}
-	select {
-	case fn := <-a.posted:
-		fn()
-	case <-time.After(giveUp):
-		t.Fatal("batch download goroutine never posted")
+	tt.Move(bar.X+10, bar.Y+bar.H/2) // the controls come up under the pointer
+	tt.Frame()
+	if err := tt.Click("全屏"); err != nil {
+		t.Fatalf("全屏 covered with a download running: %v; texts %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if !a.videoFull() {
+		t.Fatalf("全屏 did not take: theater=%v fullScreen=%v", a.theater, a.fullScreen())
 	}
 }

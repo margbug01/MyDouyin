@@ -435,6 +435,9 @@ var (
 func (a *app) view(c *ui.Context) {
 	defer a.holdSettings()()
 	a.beginMenus(&a.menus)
+	if a.theater || a.fullScreen() { // 全屏 and 网页全屏 keep the picture clear: the download dock folds away
+		a.dl.floatOpen = false
+	}
 	if want := a.paletteFor(a.effectiveIsDark(), a.mode); pal.dark != want.dark || pal.accent != want.accent {
 		pal = want
 	}
@@ -989,7 +992,6 @@ func (a *app) view(c *ui.Context) {
 	if a.dragTrack.settle() {
 		c.Invalidate()
 	}
-	a.downloadFloat(c) // the floating 下载 dock, under the dialogs that follow
 	a.settingsOver(c)
 	a.sessionVaultDialog(c)
 	a.webview2RuntimeDialog(c)
