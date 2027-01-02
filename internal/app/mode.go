@@ -1770,17 +1770,15 @@ func (a *app) brandSwitcher(c *ui.Context) {
 		return
 	}
 
-	var sibs []appMode
+	// The hover panel is the current group in the brand menu's order, the
+	// current one included: leaving it out shifted every sibling a tile over
+	// on each switch, and named with no logo the next one was anyone's guess.
+	var peers []appMode
 	for _, g := range groups {
-		if !slices.Contains(g.modes, a.mode) {
-			continue
+		if slices.Contains(g.modes, a.mode) {
+			peers = g.modes
+			break
 		}
-		for _, m := range g.modes {
-			if m != a.mode {
-				sibs = append(sibs, m)
-			}
-		}
-		break
 	}
 
 	cluster.Children(func() {
@@ -1805,8 +1803,8 @@ func (a *app) brandSwitcher(c *ui.Context) {
 		if b.Clicked() {
 			a.brandMenuOpen = !a.brandMenuOpen
 			a.brandQuickOpen = false
-		} else if !a.brandMenuOpen && len(sibs) > 0 {
-			a.brandQuickModes(c, b, sibs)
+		} else if !a.brandMenuOpen && len(peers) > 1 {
+			a.brandQuickModes(c, b, peers)
 		} else {
 			a.brandQuickOpen = false
 		}
@@ -1835,7 +1833,7 @@ func (a *app) brandSwitcher(c *ui.Context) {
 	})
 }
 
-func (a *app) brandQuickModes(c *ui.Context, button ui.Element, sibs []appMode) {
+func (a *app) brandQuickModes(c *ui.Context, button ui.Element, peers []appMode) {
 	now := c.Now()
 	if button.Hovered() {
 		a.brandQuickOpen = true
@@ -1847,7 +1845,7 @@ func (a *app) brandQuickModes(c *ui.Context, button ui.Element, sibs []appMode) 
 	const gap, padding, maxCell = 6, 8, 112
 	const inset = 2 * (padding + 1) // panel padding and border
 	available := max(1, w-a.brandMenuLeft()-inset-10)
-	cols := min(len(sibs), 4, max(1, int((available+gap)/(maxCell+gap))))
+	cols := min(len(peers), 4, max(1, int((available+gap)/(maxCell+gap))))
 	cell := min(float32(maxCell), (available+gap)/float32(cols)-gap)
 	ui.Overlay(c, func() {
 		panel := ui.Scroll(c.Key("brand-quick")).AttachTo(button, ui.AnchorBottomLeft, ui.AnchorTopLeft)
@@ -1867,19 +1865,27 @@ func (a *app) brandQuickModes(c *ui.Context, button ui.Element, sibs []appMode) 
 			Background(pal.popover.Alpha(1)).Border(1, pal.popoverBd).Shadow(0, 10, 26, -6, pal.cardShadow)
 		panel.Children(func() {
 			ui.Row(c).Wrap().Gap(gap).Children(func() {
-				for _, sib := range sibs {
-					sb := ui.ButtonBase(c.Key("brand-sib:"+sib.String())).Row().Width(cell).Height(32).Padding(0, 8).Gap(5).Radius(8).
-						AlignItems(ui.Center).FocusRing(false).Label(tl("切换到 "+a.modeTitle(sib))).Border(1, pal.hairline)
-					sb.Background(onOff(sb.Hovered(), pal.press, pal.hover))
+				for _, m := range peers {
+					selected := m == a.mode
+					sb := ui.ButtonBase(c.Key("brand-sib:"+m.String())).Row().Width(cell).Height(32).Padding(0, 8).Gap(5).Radius(8).
+						AlignItems(ui.Center).FocusRing(false).Label(tl("切换到 "+a.modeTitle(m))).Border(1, pal.hairline)
+					switch {
+					case sb.Hovered():
+						sb.Background(pal.press)
+					case selected: // as the brand menu marks the current mode
+						sb.Background(pal.raised).Border(1, pal.accent)
+					default:
+						sb.Background(pal.hover)
+					}
 					sb.Children(func() {
-						ui.Image(c, a.modeLogo(sib)).Size(16, 16)
-						ui.Text(c, tl(a.modeAboutOf(sib).short)).FontSize(12.5).FontWeight(boldWeight(600)).
-							TextColor(onOff(sb.Hovered(), pal.strong, pal.text)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+						ui.Image(c, a.modeLogo(m)).Size(16, 16)
+						ui.Text(c, tl(a.modeAboutOf(m).short)).FontSize(12.5).FontWeight(boldWeight(onOff(selected, 700, 600))).
+							TextColor(onOff(selected || sb.Hovered(), pal.strong, pal.text)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					})
 
 					if sb.Clicked() {
 						a.brandQuickOpen = false
-						a.switchMode(sib)
+						a.switchMode(m)
 					}
 				}
 			})
