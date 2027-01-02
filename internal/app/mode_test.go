@@ -988,18 +988,27 @@ func TestBrandSwitcherWrapsBelowNarrowBar(t *testing.T) {
 	tt.Move(btn.X+10, btn.Y+10)
 	tt.Frame()
 	rows := map[float32]int{}
-	for _, m := range modes {
-		if m == a.mode {
-			continue
-		}
+	prev := ui.Rect{}
+	for i, m := range modes {
 		r, ok := tt.Find("切换到 " + a.modeTitle(m))
 		if !ok || r.Y < btn.Y+btn.H || r.X < btn.X || r.X+r.W > 800 {
 			t.Fatalf("%v outside panel below %+v: %+v", m, btn, r)
 		}
+		if i > 0 && (r.Y < prev.Y || r.Y == prev.Y && r.X <= prev.X) {
+			t.Fatalf("%v out of the brand menu's order: %+v after %+v", m, r, prev)
+		}
+		if m == a.mode {
+			c := tt.Image().RGBAAt(int(r.X), int(r.Y+r.H/2))
+			near := func(a, b uint8) bool { d := int(a) - int(b); return d > -40 && d < 40 }
+			if !near(c.R, pal.accent.R) || !near(c.G, pal.accent.G) || !near(c.B, pal.accent.B) {
+				t.Fatalf("current mode %v not ringed as selected: %+v px=%v", m, r, c)
+			}
+		}
+		prev = r
 		rows[r.Y]++
 	}
 	if len(rows) != 3 {
-		t.Fatalf("expected 11 siblings in three rows, got %v", rows)
+		t.Fatalf("expected 12 modes in three rows, got %v", rows)
 	}
 	tt.Move(750, 350)
 	tt.Frame()
